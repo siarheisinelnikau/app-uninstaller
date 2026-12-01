@@ -28,6 +28,12 @@ enum Page {
     Quarantine,
     Settings,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Startup {
+    Preferences,
+    Inventory,
+    Ready,
+}
 struct Confirmation {
     app: InstalledApp,
     plan: UninstallPlan,
@@ -42,7 +48,7 @@ struct RemovalView {
 }
 pub struct Desktop {
     worker: Option<Worker>,
-    starting: bool,
+    startup: Startup,
     mark: Option<egui::TextureHandle>,
     page: Page,
     apps: Vec<InstalledApp>,
@@ -79,9 +85,10 @@ impl Desktop {
     pub fn preview(ctx: &egui::Context, screen: &str) -> anyhow::Result<Self> {
         let mut app = Self::create(ctx, None);
         if screen == "startup" {
+            app.startup = Startup::Inventory;
             return Ok(app);
         }
-        app.starting = false;
+        app.startup = Startup::Ready;
         app.page = match screen {
             "applications"
             | "applications-load"
@@ -248,7 +255,7 @@ impl Desktop {
         crate::design::configure(ctx);
         Self {
             worker,
-            starting: true,
+            startup: Startup::Preferences,
             mark: None,
             page: Page::Applications,
             apps: vec![],
@@ -515,8 +522,8 @@ impl Desktop {
         while let Some(worker) = &self.worker {
             let event = match worker.rx.try_recv() {
                 Ok(event) => event,
-                Err(TryRecvError::Disconnected) if self.starting => {
-                    self.starting = false;
+                Err(TryRecvError::Disconnected) if self.startup != Startup::Ready => {
+                    self.startup = Startup::Ready;
                     self.busy = false;
                     self.error = Some("The application could not finish loading.".into());
                     self.message = "Close AppUninstaller and open it again.".into();
@@ -526,7 +533,10 @@ impl Desktop {
             };
             changed = true;
             match event {
-                Event::Starting(settings) => self.settings = settings,
+                Event::Starting(settings) => {
+                    self.settings = settings;
+                    self.startup = Startup::Inventory;
+                }
                 Event::Ready {
                     settings,
                     data,
@@ -539,7 +549,7 @@ impl Desktop {
                     self.records = records;
                     self.warnings = warnings;
                     self.set_inventory(inventory, ctx);
-                    self.starting = false;
+                    self.startup = Startup::Ready;
                     self.busy = false;
                     self.message =
                         "Choose an application to inspect its registered removal action.".into();
@@ -660,6 +670,10 @@ impl Desktop {
     }
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
+    }
+    #[cfg(any(windows, test))]
+    pub(crate) fn launch_ready(&self) -> bool {
+        self.startup != Startup::Preferences
     }
     fn applications(&mut self, _ctx: &egui::Context, ui: &mut egui::Ui) {
         let palette = crate::design::palette(self.settings.theme);
@@ -996,8 +1010,16 @@ impl Desktop {
             });
         });
         ui.small(l.text("Changes apply immediately and are saved for the next launch."));
+        ui.add_enabled(
+            !self.busy && self.data.is_some(),
+            egui::Checkbox::new(
+                &mut self.settings.show_splash_on_launch,
+                l.text("Show splash screen on launch"),
+            ),
+        );
         if self.settings.language != previous_display.language
             || self.settings.theme != previous_display.theme
+            || self.settings.show_splash_on_launch != previous_display.show_splash_on_launch
         {
             self.save_preferences(previous_display);
         }
@@ -1169,7 +1191,7 @@ impl Desktop {
             .mark
             .get_or_insert_with(|| crate::branding::load_mark(ctx))
             .id();
-        if self.starting {
+        if self.startup == Startup::Inventory && self.settings.show_splash_on_launch {
             startup::show(ctx, &self.settings, mark);
             return;
         }
@@ -1280,53 +1302,78 @@ mod tests {
     use super::*;
 
     #[test]
-    fn startup_uses_saved_appearance_then_shows_inventory_when_ready() {
-        let ctx = egui::Context::default();
-        let (worker, events) = Worker::test_channel();
-        let mut app = Desktop::create(&ctx, Some(worker));
-        let mut frame_has_text = |text| {
-            let frame = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(900., 620.),
-                    )),
-                    ..Default::default()
+    fn a_new_desktop_honors_each_saved_splash_choice_before_inventory_is_ready() {
+        let directory = tempfile::tempdir().unwrap();
+        let inventory_title = Language::Russian.text("Installed applications");
+        for show_splash_on_launch in [false, true] {
+            crate::settings::save(
+                directory.path(),
+                &Settings {
+                    language: Language::Russian,
+                    theme: Theme::Dark,
+                    check_on_startup: false,
+                    show_splash_on_launch,
                 },
-                |ctx| app.update(ctx),
-            );
-            frame.shapes.iter().any(|entry| {
-                matches!(&entry.shape, egui::Shape::Text(shape) if shape.galley.text() == text)
-            })
-        };
-        assert!(frame_has_text("Loading installed applications…"));
-
-        let settings = Settings {
-            language: Language::Russian,
-            theme: Theme::Dark,
-            ..Settings::default()
-        };
-        events.send(Event::Starting(settings.clone())).unwrap();
-        assert!(frame_has_text("Загрузка установленных приложений…"));
-        assert!(ctx.style().visuals.dark_mode);
-
-        events
-            .send(Event::Ready {
-                settings,
-                data: None,
-                inventory: Inventory {
-                    apps: vec![],
-                    warnings: vec![],
-                },
-                records: vec![],
-                warnings: vec![],
-            })
+            )
             .unwrap();
-        assert!(frame_has_text(
-            Language::Russian.text("Installed applications")
-        ));
-        assert!(!app.starting);
-        assert!(!app.busy);
+
+            let ctx = egui::Context::default();
+            let (worker, events) = Worker::test_channel();
+            let mut app = Desktop::create(&ctx, Some(worker));
+            assert!(!app.launch_ready());
+            let settings = crate::settings::load(directory.path()).unwrap();
+            assert_eq!(settings.show_splash_on_launch, show_splash_on_launch);
+            assert!(!settings.check_on_startup);
+            events.send(Event::Starting(settings.clone())).unwrap();
+            assert!(app.receive_background(&ctx));
+            assert!(app.launch_ready());
+            let frame_text = |app: &mut Desktop| {
+                let frame = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(900., 620.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.update(ctx),
+                );
+                frame
+                    .shapes
+                    .into_iter()
+                    .filter_map(|entry| match entry.shape {
+                        egui::Shape::Text(shape) => Some(shape.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let text = frame_text(&mut app);
+            // Both views can say that inventory is loading. Only Applications has its heading.
+            assert_eq!(
+                text.iter().any(|s| s == inventory_title),
+                !show_splash_on_launch
+            );
+            assert!(
+                text.iter()
+                    .any(|s| s == "Загрузка установленных приложений…")
+            );
+            assert!(ctx.style().visuals.dark_mode);
+
+            events
+                .send(Event::Ready {
+                    settings,
+                    data: None,
+                    inventory: Inventory {
+                        apps: vec![],
+                        warnings: vec![],
+                    },
+                    records: vec![],
+                    warnings: vec![],
+                })
+                .unwrap();
+            assert!(frame_text(&mut app).iter().any(|s| s == inventory_title));
+            assert!(!app.busy);
+        }
     }
 
     #[test]
@@ -1353,6 +1400,7 @@ mod tests {
         let mut app = Desktop::preview(&ctx, "settings").unwrap();
         let previous = app.settings.clone();
         app.settings.theme = Theme::Dark;
+        app.settings.show_splash_on_launch = false;
         app.ensure_theme(&ctx);
         assert!(ctx.style().visuals.dark_mode);
         assert_eq!(
@@ -1363,6 +1411,7 @@ mod tests {
         app.save_preferences(previous);
         app.ensure_theme(&ctx);
         assert_eq!(app.settings.theme, Theme::Light);
+        assert!(app.settings.show_splash_on_launch);
         assert!(!ctx.style().visuals.dark_mode);
         assert!(app.error.is_some());
     }

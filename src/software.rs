@@ -49,6 +49,7 @@ struct Canvas {
     size: [u32; 2],
     occluded: bool,
     needs_exposure: bool,
+    initial_show_pending: bool,
 }
 impl Canvas {
     fn visible(&self) -> bool {
@@ -137,7 +138,7 @@ impl Host {
         self.canvas = Some(Canvas {
             surface,
             _context: context,
-            window: window.clone(),
+            window,
             input,
             desktop,
             renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
@@ -147,12 +148,8 @@ impl Host {
             size: [0, 0],
             occluded: false,
             needs_exposure: true,
+            initial_show_pending: true,
         });
-        window.set_visible(true);
-        if let Some(directory) = self.cleanup.take() {
-            crate::updater::cleanup_pending(directory);
-        }
-        self.repaint.invalidate();
         Ok(())
     }
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -402,6 +399,20 @@ impl ApplicationHandler<Event> for Host {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(canvas) = &mut self.canvas
+            && canvas.initial_show_pending
+        {
+            canvas.desktop.receive_background(&self.ctx);
+            if canvas.desktop.launch_ready() {
+                canvas.initial_show_pending = false;
+                canvas.occluded = false;
+                canvas.window.set_visible(true);
+                self.repaint.invalidate();
+                if let Some(directory) = self.cleanup.take() {
+                    crate::updater::cleanup_pending(directory);
+                }
+            }
+        }
         let visible = self.canvas.as_ref().is_some_and(Canvas::visible);
         self.counters.visible.store(visible, Ordering::Relaxed);
         let now = Instant::now();

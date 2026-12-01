@@ -1,5 +1,9 @@
 # AppUninstaller — release notes
 
+## 0.3.1 — optional launch splash
+
+Adds a saved **Show splash screen on launch** preference in Settings. Disabling it opens the Applications view while the inventory loads. See the [0.3.1 release description](../release/notes/0.3.1.md). Windows x64 portable package `AppUninstaller-v0.3.1.exe`.
+
 ## 0.3.0 — startup and single-session launches
 
 Adds a branded loading view that gives way to the inventory as soon as it is ready, plus exclusive desktop ownership of the Windows data profile. See the [0.3.0 release description](../release/notes/0.3.0.md). Windows x64 portable package `AppUninstaller-v0.3.0.exe`.

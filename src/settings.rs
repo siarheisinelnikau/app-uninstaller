@@ -9,6 +9,7 @@ use std::{
 #[serde(default)]
 pub struct Settings {
     pub check_on_startup: bool,
+    pub show_splash_on_launch: bool,
     pub language: crate::i18n::Language,
     pub theme: Theme,
 }
@@ -24,6 +25,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             check_on_startup: true,
+            show_splash_on_launch: true,
             language: crate::i18n::Language::default(),
             theme: Theme::default(),
         }
@@ -83,6 +85,7 @@ mod tests {
     fn older_settings_keep_update_preference_and_gain_display_defaults() {
         let settings: Settings = serde_json::from_str(r#"{"check_on_startup":false}"#).unwrap();
         assert!(!settings.check_on_startup);
+        assert!(settings.show_splash_on_launch);
         assert_eq!(settings.language, crate::i18n::Language::English);
         assert_eq!(settings.theme, Theme::Light);
     }
@@ -105,11 +108,13 @@ mod tests {
             language: crate::i18n::Language::Russian,
             theme: Theme::Dark,
             check_on_startup: false,
+            show_splash_on_launch: false,
         };
         save(directory.path(), &settings).unwrap();
         let restored = load(directory.path()).unwrap();
         assert_eq!(restored.language, settings.language);
         assert_eq!(restored.theme, settings.theme);
         assert!(!restored.check_on_startup);
+        assert!(!restored.show_splash_on_launch);
     }
 }

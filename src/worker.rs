@@ -61,6 +61,14 @@ pub struct Worker {
     tx: SyncSender<Work>,
     pub rx: Receiver<Event>,
 }
+
+struct RepaintOnWorkerExit(egui::Context);
+
+impl Drop for RepaintOnWorkerExit {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
 struct State {
     data: Option<PathBuf>,
     policy: SafetyPolicy,
@@ -487,9 +495,12 @@ impl Worker {
         let run = move || {
             // Closing the native window may leave a final operation finishing here.
             let _instance = instance;
+            let repaint = RepaintOnWorkerExit(ctx);
+            // Drop this sender before waking the UI so it can observe disconnection.
+            let sender = events;
             let publish = |event| {
-                let connected = events.send(event).is_ok();
-                ctx.request_repaint();
+                let connected = sender.send(event).is_ok();
+                repaint.0.request_repaint();
                 connected
             };
             let Some((mut state, ready, startup)) = State::load(&publish) else {

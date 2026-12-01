@@ -2,11 +2,11 @@
 
 A Windows desktop application for reviewing installed programs, running their registered uninstallers, and deciding what to do with proven leftovers. Original implementation and interface; no affiliation with Revo or use of competitor code/assets.
 
-**Version 0.3.0.** AppUninstaller is a portable Windows x64 application with six interface languages and saved light and dark themes. Download the executable and its checksum from the [latest Windows release](https://github.com/siarheisinelnikau/app-uninstaller/releases/latest).
+**Version 0.3.1.** AppUninstaller is a portable Windows x64 application with six interface languages and saved light and dark themes. Download the executable and its checksum from the [latest Windows release](https://github.com/siarheisinelnikau/app-uninstaller/releases/latest).
 
 ## What works in the code
 
-- A branded loading view appears while Windows registrations are read, then gives way to the Applications list as soon as it is ready. Supported launches in the same Windows data profile share one application session.
+- An optional branded loading view appears while Windows registrations are read, then gives way to the Applications list as soon as it is ready. Supported launches in the same Windows data profile share one application session.
 - Read-only inventory of current-user/all-users registrations in 32-bit and 64-bit registry views. Shows publisher, version, estimated size and registered icon when supplied. Mirrored registrations are merged; search and sorting are available.
 - A two-step uninstall workflow: inspect the executable and arguments, explicitly accept, then run the publisher's registered action. Commands never pass through `cmd`, PowerShell or interpolated shell text. MSI registrations use their validated product code with interactive `/x` and `/norestart`.
 - If Windows reports that administrator permission is required (error 740), offer **Run as administrator…** for that reviewed uninstaller. Clicking it revalidates the registration and requests Windows UAC approval. AppUninstaller keeps its own permissions. Canceling UAC launches nothing and allows another explicit retry.
@@ -19,6 +19,8 @@ A Windows desktop application for reviewing installed programs, running their re
 ## Language and appearance
 
 Open **Settings → Appearance & language**. **Language** offers English, Русский, Français, Deutsch, Español and Italiano. **Theme** has direct **Light** and **Dark** choices. Both apply immediately, persist for the next launch and keep existing update preferences and recovery data. English is the complete default/fallback language. Older settings files receive English and Light defaults; unsupported future display values fall back safely.
+
+Clear **Show splash screen on launch** to open Applications while the inventory loads. The choice is saved for the next launch. Existing profiles keep the splash enabled until this setting is changed.
 
 Navigation, inventory controls, removal status, safety confirmations, leftover/recovery screens, update controls and local ownership explanations are translated. Application/publisher names, paths, registered commands, license texts, published release notes and technical diagnostic details retain their original content. Choosing a language never rewrites inventory or recovery records.
 
@@ -36,7 +38,7 @@ Set-Location E:\work\github\app-uninstaller
 
 The source checkout requires the sibling `../rust-auto-updator/crates/rust-auto-updator` workspace (the reusable update core). Obtain both sources together; the updater is not yet published as a registry package, and standalone CI must provision this sibling before building.
 
-Omit `-Offline` only when dependency downloads are available and desired. Cargo uses two jobs and this repository's `target` folder. Packaging writes `dist/AppUninstaller-v0.3.0.exe`, `SHA256SUMS.txt` and license notices. It never executes the application or publishes anything. Run the EXE manually only when interactive testing is authorized.
+Omit `-Offline` only when dependency downloads are available and desired. Cargo uses two jobs and this repository's `target` folder. Packaging writes `dist/AppUninstaller-v0.3.1.exe`, `SHA256SUMS.txt` and license notices. It never executes the application or publishes anything. Run the EXE manually only when interactive testing is authorized.
 
 The executable contains third-party license/font notices under Settings; `THIRD_PARTY_NOTICES.txt` also accompanies packaged artifacts. Refresh it after dependency changes with `python scripts/notices.py` using the local Cargo cache.
 
@@ -71,7 +73,7 @@ Keep the JSON journal with its quarantine folder. If the journal is lost, the fo
 
 See [verification record](docs/VERIFICATION.md), [architecture](docs/ARCHITECTURE.md), [manual validation](docs/MANUAL_TESTS.md) and [release notes](docs/RELEASE_NOTES.md).
 
-The images below are historical 0.1.2 captures from the packaged application's production UI and CPU rasterizer. They show deterministic sample registrations in the client area with actions disabled. Current startup, Applications and Settings captures, translated dark-theme layout review, and CPU/GDI idle and restore measurements for 0.3.0 are pending.
+The images below are historical 0.1.2 captures from the packaged application's production UI and CPU rasterizer. They show deterministic sample registrations in the client area with actions disabled. Current startup, Applications and Settings captures, translated dark-theme layout review, and CPU/GDI idle and restore measurements for 0.3.1 are pending.
 
 ![Installed applications and registered uninstall action](docs/screenshots/applications.png)
 

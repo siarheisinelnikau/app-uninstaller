@@ -52,14 +52,41 @@ pub fn apply_helper() -> Result<()> {
     rust_auto_updator::apply_update(&config()?).map_err(anyhow::Error::msg)
 }
 
-/// Called only after the real host has initialized successfully.
-pub fn cleanup_pending() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() == 2
-        && args[0] == "--cleanup-update"
-        && let Ok(config) = config()
+/// Start cleanup after the real host has initialized successfully.
+pub fn cleanup_pending(directory: PathBuf) {
+    if let Ok(config) = config() {
+        rust_auto_updator::cleanup_after_update(directory, config.install);
+    }
+}
+
+/// Another launch already owns the profile. Service the updater's private staging
+/// directory without opening the desktop or starting the application worker.
+#[cfg(windows)]
+pub fn finish_cleanup_after_duplicate_launch(directory: PathBuf) {
+    use std::time::{Duration, Instant};
+
+    let Ok(config) = config() else { return };
+    let Ok(directory) = directory.canonicalize() else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe().and_then(|path| path.canonicalize()) else {
+        return;
+    };
+    if directory.parent() != exe.parent()
+        || !directory.file_name().is_some_and(|name| {
+            name.to_string_lossy()
+                .starts_with(&config.install.stage_prefix)
+        })
     {
-        rust_auto_updator::cleanup_after_update(PathBuf::from(&args[1]), config.install);
+        return;
+    }
+
+    rust_auto_updator::cleanup_after_update(directory.clone(), config.install);
+    // The pinned updater can spend up to ten seconds waiting for its helper to exit.
+    // Keep this cleanup-only process alive long enough to finish that retry loop.
+    let deadline = Instant::now() + Duration::from_secs(11);
+    while directory.is_dir() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

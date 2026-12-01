@@ -5,6 +5,8 @@ The CPU/GDI runtime gate and application-generated client-area captures are now 
 ## Desktop and inventory
 
 - Start the exact packaged EXE; record its hash, Windows build and graphics driver. Check launch errors, resizing, keyboard navigation, 100/150/200% DPI, long/Unicode metadata, empty inventory, missing icons and large virtualized lists.
+- Confirm that a second launch and simultaneous cold launches create one window and one live worker per profile. Close the window and relaunch. In an isolated test session, terminate the primary and confirm the next launch works with its existing settings.
+- On a machine with a large inventory, review the startup view in both themes and verify that Applications appears as soon as the worker finishes, even when loading is too fast to see the startup view.
 - Compare current-user and all-users registrations across 32/64-bit views against Windows Installed apps; verify mirrored entries, inspection-only components and truthful read-error warnings. Confirm that no registry writes occur.
 - Search publishers/names and sort size/name/publisher. Check that metadata unknowns are clear and rows/detail panes do not clip.
 - Measure idle and interaction CPU/frame latency separately in a release build. Verify worker completion wakes the window, minimizing/restoring does not spin or freeze, and closing exits without a tray process. Do not infer these from compilation alone.
@@ -30,6 +32,7 @@ The CPU/GDI runtime gate and application-generated client-area captures are now 
 - Opt out, close/relaunch, and use a network trace to verify zero startup update request. Manual checking must remain available. Corrupt settings must disable startup checking for that session and show an error.
 - Using authorized test releases only, test numeric versions (0.9 versus 0.10), stable-channel filtering, wrong/missing checksum, truncated/oversized download, writable/read-only EXE folders and clear progress/errors.
 - Explicitly download then restart/install. Confirm parent exit, old EXE backup, rollback on locked destination/launch failure, application relaunch, persistent preferences/journals and visible diagnostic reports. The current tests simulate only the file replacement engine and never run this helper against the installed app.
+- During an update restart, open the updated executable concurrently. Verify that only one desktop starts and that the update helper finishes cleaning its own staging directory.
 - Confirm downloaded target architecture and inspect dependency DLL imports for unintended runtime requirements. Verify both asset naming and `SHA256SUMS.txt` after final packaging. Authenticode signing is currently absent.
 
 ## Documentation before publishing

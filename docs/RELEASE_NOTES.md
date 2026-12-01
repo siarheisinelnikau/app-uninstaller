@@ -1,5 +1,9 @@
 # AppUninstaller — release notes
 
+## 0.3.0 — startup and single-session launches
+
+Adds a branded loading view that gives way to the inventory as soon as it is ready, plus exclusive desktop ownership of the Windows data profile. See the [0.3.0 release description](../release/notes/0.3.0.md). Windows x64 portable package `AppUninstaller-v0.3.0.exe`.
+
 ## 0.2.0 — six languages and light/dark themes
 
 Adds persisted, immediate display preferences in Settings. The embedded catalog covers English, Russian, French, German, Spanish and Italian across application/removal/recovery/update workflows. See the [0.2.0 release description](releases/v0.2.0.md) for changes and verification limits. Windows x64 portable package: `AppUninstaller-v0.2.0.exe`.

@@ -1,3 +1,6 @@
+mod inventory_view;
+mod startup;
+
 use crate::{
     REPOSITORY, VERSION,
     command::UninstallPlan,
@@ -10,9 +13,11 @@ use crate::{
     worker::{ElevationOffer, Event, Work, Worker},
 };
 use egui::{self, Color32, RichText};
+use inventory_view::{InventoryView, Sort};
 use std::{
     collections::HashMap,
     path::PathBuf,
+    sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
 
@@ -22,12 +27,6 @@ enum Page {
     Leftovers,
     Quarantine,
     Settings,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Sort {
-    Name,
-    Publisher,
-    Size,
 }
 struct Confirmation {
     app: InstalledApp,
@@ -43,17 +42,15 @@ struct RemovalView {
 }
 pub struct Desktop {
     worker: Option<Worker>,
+    starting: bool,
+    mark: Option<egui::TextureHandle>,
     page: Page,
     apps: Vec<InstalledApp>,
     icons: HashMap<String, egui::TextureHandle>,
     inventory_warnings: Vec<String>,
     warnings: Vec<String>,
     selected: Option<String>,
-    query: String,
-    sort: Sort,
-    show_system: bool,
-    visible: Vec<usize>,
-    filter_dirty: bool,
+    inventory_view: InventoryView,
     busy: bool,
     message: Message,
     error: Option<String>,
@@ -81,6 +78,10 @@ impl Desktop {
     /// Isolated real UI with deterministic data and no worker or external effects.
     pub fn preview(ctx: &egui::Context, screen: &str) -> anyhow::Result<Self> {
         let mut app = Self::create(ctx, None);
+        if screen == "startup" {
+            return Ok(app);
+        }
+        app.starting = false;
         app.page = match screen {
             "applications"
             | "applications-load"
@@ -240,26 +241,24 @@ impl Desktop {
         }
         Ok(app)
     }
-    pub fn new(ctx: &egui::Context) -> Self {
-        Self::create(ctx, Some(Worker::start(ctx.clone())))
+    pub fn new(ctx: &egui::Context, instance: crate::instance::InstanceGuard) -> Self {
+        Self::create(ctx, Some(Worker::start(ctx.clone(), instance)))
     }
     fn create(ctx: &egui::Context, worker: Option<Worker>) -> Self {
         crate::design::configure(ctx);
         Self {
             worker,
+            starting: true,
+            mark: None,
             page: Page::Applications,
             apps: vec![],
             icons: HashMap::new(),
             inventory_warnings: vec![],
             warnings: vec![],
             selected: None,
-            query: String::new(),
-            sort: Sort::Name,
-            show_system: false,
-            visible: vec![],
-            filter_dirty: true,
+            inventory_view: InventoryView::default(),
             busy: true,
-            message: "Reading uninstall registrations…".into(),
+            message: "Loading installed applications…".into(),
             error: None,
             confirmation: None,
             snapshot: None,
@@ -313,7 +312,7 @@ impl Desktop {
         if !self.apps.iter().any(|entry| entry.id == app.id) && !expired {
             self.apps.push(app.clone());
         }
-        self.filter_dirty = true;
+        self.inventory_view.invalidate();
         self.busy = false;
         self.confirmation = None;
         self.error = if removed { None } else { problem.clone() };
@@ -410,7 +409,7 @@ impl Desktop {
             {
                 self.selected = None;
             }
-            self.filter_dirty = true;
+            self.inventory_view.invalidate();
         }
         if let Some(delay) = wake {
             ctx.request_repaint_after(delay);
@@ -509,17 +508,25 @@ impl Desktop {
         {
             self.selected = None;
         }
-        self.filter_dirty = true;
+        self.inventory_view.invalidate();
     }
     pub fn receive_background(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
-        while let Some(event) = self
-            .worker
-            .as_ref()
-            .and_then(|worker| worker.rx.try_recv().ok())
-        {
+        while let Some(worker) = &self.worker {
+            let event = match worker.rx.try_recv() {
+                Ok(event) => event,
+                Err(TryRecvError::Disconnected) if self.starting => {
+                    self.starting = false;
+                    self.busy = false;
+                    self.error = Some("The application could not finish loading.".into());
+                    self.message = "Close AppUninstaller and open it again.".into();
+                    return true;
+                }
+                Err(_) => break,
+            };
             changed = true;
             match event {
+                Event::Starting(settings) => self.settings = settings,
                 Event::Ready {
                     settings,
                     data,
@@ -532,6 +539,7 @@ impl Desktop {
                     self.records = records;
                     self.warnings = warnings;
                     self.set_inventory(inventory, ctx);
+                    self.starting = false;
                     self.busy = false;
                     self.message =
                         "Choose an application to inspect its registered removal action.".into();
@@ -653,35 +661,6 @@ impl Desktop {
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
     }
-    fn rebuild_filter(&mut self) {
-        if !self.filter_dirty {
-            return;
-        }
-        self.visible = self
-            .apps
-            .iter()
-            .enumerate()
-            .filter(|(_, app)| {
-                (self.show_system || !app.system_component) && app.matches(&self.query)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        match self.sort {
-            Sort::Name => self
-                .visible
-                .sort_by_cached_key(|i| self.apps[*i].name.to_lowercase()),
-            Sort::Publisher => self.visible.sort_by_cached_key(|i| {
-                (
-                    self.apps[*i].publisher.to_lowercase(),
-                    self.apps[*i].name.to_lowercase(),
-                )
-            }),
-            Sort::Size => self
-                .visible
-                .sort_by_key(|i| std::cmp::Reverse(self.apps[*i].estimated_kib.unwrap_or(0))),
-        }
-        self.filter_dirty = false;
-    }
     fn applications(&mut self, _ctx: &egui::Context, ui: &mut egui::Ui) {
         let palette = crate::design::palette(self.settings.theme);
         let l = self.settings.language;
@@ -696,16 +675,16 @@ impl Desktop {
         ui.horizontal(|ui| {
             if ui
                 .add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    egui::TextEdit::singleline(&mut self.inventory_view.query)
                         .hint_text(l.text("Search by name or publisher"))
                         .desired_width(300.),
                 )
                 .changed()
             {
-                self.filter_dirty = true;
+                self.inventory_view.invalidate();
             }
             egui::ComboBox::from_id_salt("sort")
-                .selected_text(match self.sort {
+                .selected_text(match self.inventory_view.sort {
                     Sort::Name => l.text("Name"),
                     Sort::Publisher => l.text("Publisher"),
                     Sort::Size => l.text("Largest first"),
@@ -716,8 +695,11 @@ impl Desktop {
                         (Sort::Publisher, l.text("Publisher")),
                         (Sort::Size, l.text("Largest first")),
                     ] {
-                        if ui.selectable_value(&mut self.sort, sort, label).changed() {
-                            self.filter_dirty = true;
+                        if ui
+                            .selectable_value(&mut self.inventory_view.sort, sort, label)
+                            .changed()
+                        {
+                            self.inventory_view.invalidate();
                         }
                     }
                 });
@@ -731,31 +713,27 @@ impl Desktop {
         ui.horizontal(|ui| {
             if ui
                 .checkbox(
-                    &mut self.show_system,
+                    &mut self.inventory_view.show_system,
                     l.text("Include system components (view only)"),
                 )
                 .changed()
             {
-                self.filter_dirty = true;
+                self.inventory_view.invalidate();
             }
-            self.rebuild_filter();
+            let visible = self.inventory_view.visible(&self.apps);
             ui.label(
                 RichText::new({
-                    let removed = self
-                        .visible
+                    let removed = visible
                         .iter()
                         .filter(|index| self.removed_rows.contains_key(&self.apps[**index].id))
                         .count();
                     if removed > 0 {
                         l.format(
                             "{0} installed · {1} removed",
-                            &[
-                                (self.visible.len() - removed).to_string(),
-                                removed.to_string(),
-                            ],
+                            &[(visible.len() - removed).to_string(), removed.to_string()],
                         )
                     } else {
-                        l.format("{0} apps shown", &[self.visible.len().to_string()])
+                        l.format("{0} apps shown", &[visible.len().to_string()])
                     }
                 })
                 .small()
@@ -771,7 +749,7 @@ impl Desktop {
                 let now=self.preview_now.unwrap_or_else(Instant::now);
                 let origin=ui.max_rect().min;let width=ui.available_width();let mut y=0.;let mut rows=vec![];
                 let gap=ui.spacing().item_spacing.y;
-                for index in &self.visible {
+                for index in self.inventory_view.visible(&self.apps) {
                     let app=&self.apps[*index];
                     let progress=self.removed_rows.get(&app.id).map(|at|removal::row_progress(now.saturating_duration_since(*at)));
                     let fraction=progress.map_or(1.,|progress|progress.fraction);
@@ -1187,6 +1165,14 @@ impl Desktop {
     pub fn update(&mut self, ctx: &egui::Context) {
         self.receive_background(ctx);
         self.ensure_theme(ctx);
+        let mark = self
+            .mark
+            .get_or_insert_with(|| crate::branding::load_mark(ctx))
+            .id();
+        if self.starting {
+            startup::show(ctx, &self.settings, mark);
+            return;
+        }
         self.update_removed_rows(ctx);
         let palette = crate::design::palette(self.settings.theme);
         let l = self.settings.language;
@@ -1198,14 +1184,12 @@ impl Desktop {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    ui.image((mark, egui::vec2(36., 36.)));
                     ui.label(
                         RichText::new("AppUninstaller")
                             .size(24.)
                             .strong()
                             .color(palette.accent_text),
-                    );
-                    ui.label(
-                        RichText::new(l.text("A careful way to remove apps.")).color(palette.muted),
                     );
                 });
 
@@ -1294,6 +1278,57 @@ fn size(bytes: Option<u64>, l: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_uses_saved_appearance_then_shows_inventory_when_ready() {
+        let ctx = egui::Context::default();
+        let (worker, events) = Worker::test_channel();
+        let mut app = Desktop::create(&ctx, Some(worker));
+        let mut frame_has_text = |text| {
+            let frame = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900., 620.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx),
+            );
+            frame.shapes.iter().any(|entry| {
+                matches!(&entry.shape, egui::Shape::Text(shape) if shape.galley.text() == text)
+            })
+        };
+        assert!(frame_has_text("Loading installed applications…"));
+
+        let settings = Settings {
+            language: Language::Russian,
+            theme: Theme::Dark,
+            ..Settings::default()
+        };
+        events.send(Event::Starting(settings.clone())).unwrap();
+        assert!(frame_has_text("Загрузка установленных приложений…"));
+        assert!(ctx.style().visuals.dark_mode);
+
+        events
+            .send(Event::Ready {
+                settings,
+                data: None,
+                inventory: Inventory {
+                    apps: vec![],
+                    warnings: vec![],
+                },
+                records: vec![],
+                warnings: vec![],
+            })
+            .unwrap();
+        assert!(frame_has_text(
+            Language::Russian.text("Installed applications")
+        ));
+        assert!(!app.starting);
+        assert!(!app.busy);
+    }
+
     #[test]
     fn changing_language_reformats_existing_status_without_changing_app_names() {
         let ctx = egui::Context::default();

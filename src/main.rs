@@ -36,12 +36,13 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(args.len() == 1, "Unexpected update helper arguments");
         return updater::apply_helper().inspect_err(updater::report_helper_failure);
     }
-    let args = if args.first().is_some_and(|arg| arg == "--cleanup-update") {
+    let cleanup = if args.first().is_some_and(|arg| arg == "--cleanup-update") {
         anyhow::ensure!(args.len() == 2, "Expected update cleanup directory");
-        Vec::new()
+        Some(std::path::PathBuf::from(&args[1]))
     } else {
-        args
+        None
     };
+    let args = if cleanup.is_some() { &[][..] } else { &args };
     let diagnostics = if args.len() >= 2 && args[0] == "--diagnostics" {
         Some(std::path::PathBuf::from(&args[1]))
     } else {
@@ -58,11 +59,47 @@ fn main() -> anyhow::Result<()> {
     );
     #[cfg(windows)]
     {
-        app_uninstaller::software::run(diagnostics, duration)
+        let result = app_uninstaller::settings::data_dir()
+            .and_then(|path| app_uninstaller::instance::InstanceGuard::try_acquire(&path));
+        match result {
+            Ok(Some(instance)) => {
+                app_uninstaller::software::run(diagnostics, duration, instance, cleanup)
+            }
+            Ok(None) => {
+                if let Some(directory) = cleanup {
+                    updater::finish_cleanup_after_duplicate_launch(directory);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                show_startup_error(&error);
+                Err(error)
+            }
+        }
     }
     #[cfg(not(windows))]
     {
-        let _ = (diagnostics, duration);
+        let _ = (diagnostics, duration, cleanup);
         anyhow::bail!("The desktop application supports Windows only")
+    }
+}
+
+#[cfg(windows)]
+fn show_startup_error(error: &anyhow::Error) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+
+    let text: Vec<u16> =
+        format!("AppUninstaller could not reserve exclusive access to its data.\n\n{error:#}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+    // SAFETY: Both strings are NUL-terminated and live throughout the call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            windows_sys::w!("AppUninstaller"),
+            MB_OK | MB_ICONERROR,
+        );
     }
 }

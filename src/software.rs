@@ -1,5 +1,6 @@
 //! egui -> CPU rasterizer -> retained bitmap -> Win32 GDI. No graphics API context.
 use crate::{
+    instance::InstanceGuard,
     repaint::{Repaint, SceneCache},
     ui::Desktop,
 };
@@ -85,7 +86,8 @@ struct Host {
     next_frame: Instant,
     frame_interval: Duration,
     urgent: bool,
-    fixture: bool,
+    instance: Option<InstanceGuard>,
+    cleanup: Option<PathBuf>,
 }
 impl Host {
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -96,7 +98,7 @@ impl Host {
                 Window::default_attributes()
                     .with_title("AppUninstaller")
                     .with_visible(false)
-                    .with_active(!self.fixture)
+                    .with_active(self.instance.is_some())
                     .with_inner_size(LogicalSize::new(1120., 760.))
                     .with_min_inner_size(LogicalSize::new(900., 620.))
                     .with_window_icon(Some(icon.clone())),
@@ -118,26 +120,24 @@ impl Host {
             Some(8192),
         );
         input.init_accesskit(event_loop, &window, self.proxy.clone());
-        if self.fixture {
+        if self.instance.is_none() {
             // The quiet diagnostic must not steal focus or consume unrelated mouse input.
             window
                 .set_cursor_hittest(false)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         }
         self.frame_interval = monitor_interval(&window);
-        window.set_visible(true);
-        let mut desktop = if self.fixture {
-            Desktop::preview(&self.ctx, "applications-removal-load")?
+        let desktop = if let Some(instance) = &self.instance {
+            Desktop::new(&self.ctx, instance.clone())
         } else {
-            Desktop::new(&self.ctx)
-        };
-        if self.fixture {
+            let mut desktop = Desktop::preview(&self.ctx, "applications-removal-load")?;
             desktop.use_live_preview_clock();
-        }
+            desktop
+        };
         self.canvas = Some(Canvas {
             surface,
             _context: context,
-            window,
+            window: window.clone(),
             input,
             desktop,
             renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
@@ -148,8 +148,9 @@ impl Host {
             occluded: false,
             needs_exposure: true,
         });
-        if !self.fixture {
-            crate::updater::cleanup_pending();
+        window.set_visible(true);
+        if let Some(directory) = self.cleanup.take() {
+            crate::updater::cleanup_pending(directory);
         }
         self.repaint.invalidate();
         Ok(())
@@ -431,16 +432,22 @@ impl ApplicationHandler<Event> for Host {
     }
 }
 
-pub fn run(diagnostic_path: Option<PathBuf>, duration: Option<u64>) -> Result<()> {
-    run_internal(diagnostic_path, duration, false)
+pub fn run(
+    diagnostic_path: Option<PathBuf>,
+    duration: Option<u64>,
+    instance: InstanceGuard,
+    cleanup: Option<PathBuf>,
+) -> Result<()> {
+    run_internal(diagnostic_path, duration, Some(instance), cleanup)
 }
 pub fn verify(path: PathBuf) -> Result<()> {
-    run_internal(Some(path), Some(36), true)
+    run_internal(Some(path), Some(36), None, None)
 }
 fn run_internal(
     diagnostic_path: Option<PathBuf>,
     duration: Option<u64>,
-    fixture: bool,
+    instance: Option<InstanceGuard>,
+    cleanup: Option<PathBuf>,
 ) -> Result<()> {
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
@@ -455,8 +462,15 @@ fn run_internal(
         }
     });
     let counters = Arc::new(Counters::default());
-    let diagnostics = diagnostic_path
-        .map(|path| Diagnostics::start(path, counters.clone(), proxy.clone(), duration, fixture));
+    let diagnostics = diagnostic_path.map(|path| {
+        Diagnostics::start(
+            path,
+            counters.clone(),
+            proxy.clone(),
+            duration,
+            instance.is_none(),
+        )
+    });
     let mut host = Host {
         ctx,
         proxy,
@@ -467,7 +481,8 @@ fn run_internal(
         next_frame: Instant::now(),
         frame_interval: Duration::from_secs_f64(1. / 60.),
         urgent: false,
-        fixture,
+        instance,
+        cleanup,
     };
     event_loop.run_app(&mut host)?;
     drop(diagnostics);

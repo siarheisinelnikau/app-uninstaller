@@ -1,6 +1,7 @@
 //! One bounded, sleeping worker owns filesystem, registry, process and network work.
 use crate::{
     command::{self, UninstallPlan},
+    instance::InstanceGuard,
     inventory::{self, InstalledApp, Inventory},
     leftovers::{self, Candidate, QuarantineRecord, SafetyPolicy, Snapshot},
     removal::{self, Observer, Phase, Presence, Status},
@@ -29,6 +30,7 @@ pub enum Work {
     StopWatching,
 }
 pub enum Event {
+    Starting(Settings),
     Ready {
         settings: Settings,
         data: Option<PathBuf>,
@@ -166,7 +168,7 @@ impl WatchedRemoval {
 }
 
 impl State {
-    fn load() -> (Self, Event, bool) {
+    fn load(publish: &impl Fn(Event) -> bool) -> Option<(Self, Event, bool)> {
         let mut warnings = Vec::new();
         let data = match settings::data_dir() {
             Ok(path) => Some(path),
@@ -189,6 +191,9 @@ impl State {
                 ..Settings::default()
             },
         };
+        if !publish(Event::Starting(settings.clone())) {
+            return None;
+        }
         let records = match data
             .as_ref()
             .map(|dir| leftovers::records(&dir.join("quarantine")))
@@ -215,7 +220,7 @@ impl State {
             records,
             warnings,
         };
-        (
+        Some((
             Self {
                 data,
                 policy: SafetyPolicy::windows(),
@@ -223,7 +228,7 @@ impl State {
             },
             ready,
             startup,
-        )
+        ))
     }
 
     fn complete_inventory(&self) -> Result<Inventory> {
@@ -476,16 +481,20 @@ impl Worker {
         let (events, rx) = mpsc::sync_channel(16);
         (Self { tx, rx }, events)
     }
-    pub fn start(ctx: egui::Context) -> Self {
+    pub fn start(ctx: egui::Context, instance: InstanceGuard) -> Self {
         let (tx, commands) = mpsc::sync_channel::<Work>(2);
         let (events, rx) = mpsc::sync_channel::<Event>(16);
         let run = move || {
+            // Closing the native window may leave a final operation finishing here.
+            let _instance = instance;
             let publish = |event| {
                 let connected = events.send(event).is_ok();
                 ctx.request_repaint();
                 connected
             };
-            let (mut state, ready, startup) = State::load();
+            let Some((mut state, ready, startup)) = State::load(&publish) else {
+                return;
+            };
             if !publish(ready) {
                 return;
             }

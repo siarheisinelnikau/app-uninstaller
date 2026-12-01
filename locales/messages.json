@@ -818,12 +818,26 @@
     "{0} archivos y carpetas sin cambios · {1}",
     "{0} file e cartelle invariati · {1}"
   ],
-  "Reading uninstall registrations…": [
-    "Чтение регистраций удаления…",
-    "Lecture des inscriptions de désinstallation…",
-    "Deinstallationsregistrierungen werden gelesen…",
-    "Leyendo registros de desinstalación…",
-    "Lettura delle registrazioni di disinstallazione…"
+  "Loading installed applications…": [
+    "Загрузка установленных приложений…",
+    "Chargement des applications installées…",
+    "Installierte Anwendungen werden geladen…",
+    "Cargando las aplicaciones instaladas…",
+    "Caricamento delle applicazioni installate…"
+  ],
+  "The application could not finish loading.": [
+    "Не удалось завершить загрузку приложения.",
+    "L’application n’a pas pu terminer son chargement.",
+    "Die Anwendung konnte nicht vollständig geladen werden.",
+    "La aplicación no pudo completar la carga.",
+    "Impossibile completare il caricamento dell’applicazione."
+  ],
+  "Close AppUninstaller and open it again.": [
+    "Закройте AppUninstaller и откройте его снова.",
+    "Fermez AppUninstaller, puis rouvrez-le.",
+    "Schließen Sie AppUninstaller und öffnen Sie es erneut.",
+    "Cierra AppUninstaller y vuelve a abrirlo.",
+    "Chiudi AppUninstaller e riaprilo."
   ],
   "No check completed in this session.": [
     "В этом сеансе проверка ещё не выполнялась.",

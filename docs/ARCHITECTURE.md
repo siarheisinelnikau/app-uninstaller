@@ -2,6 +2,8 @@
 
 The application is a Windows-first Rust binary. `main.rs` dispatches the desktop UI, explicit `--apply-update` helper, bounded `--screenshot` capture, or isolated `--verify-rendering` diagnostics. No inventory, uninstaller, network request or self-replacement runs during unit tests or compilation.
 
+Ordinary launch, live diagnostics, and update restarts acquire an exclusive OS file lock in the profile's AppUninstaller data directory before creating a window or starting the worker. The desktop and worker share ownership of the handle, and process termination releases it. A duplicate ordinary launch exits without loading settings or creating a window. The fixture-only diagnostics and capture have no live worker or data ownership. If an ordinary launch wins an update restart race, the updater's explicit cleanup invocation can finish its private staging cleanup without creating a second session.
+
 ## Boundaries
 
 | Module | Responsibility | Effects |
@@ -11,13 +13,17 @@ The application is a Windows-first Rust binary. `main.rs` dispatches the desktop
 | `removal.rs` | Registration observation state, confirmation thresholds, bounded deadlines and finite row progress | Pure model; injected time and observations |
 | `leftovers.rs` | Ownership capture, bounded manifest/SHA-256, post-uninstall review, quarantine/recovery | Read-only discovery separated from explicit rename/journal operations |
 | `settings.rs` | Startup update preference, per-user data location | Small JSON read; atomic replacement on save |
+| `instance.rs` | Exclusive ownership of a desktop data profile | Stable lock file and kernel-managed exclusive handle |
 | `updater.rs` | Product configuration and sleeping-worker adapters to `rust-auto-updator` | No local network/download/replacement implementation |
 | `worker.rs` | Serial operation sequencing and revalidation | One worker, two queued commands, sixteen result messages |
-| `ui.rs` / `design.rs` | Inventory, review, consent, recovery, settings and shared visual roles | Sends explicit commands; uploads prepared icon textures |
+| `ui.rs` / `ui/inventory_view.rs` | Desktop presentation and inventory search/sort results | Sends explicit commands; uploads prepared icon textures |
+| `ui/startup.rs` / `design.rs` | Initial loading view and shared visual roles | Waits for worker events and uses the existing CPU renderer |
 | `software.rs` / `repaint.rs` | Reactive winit host, CPU rasterizer, retained bitmap, Win32 GDI and scheduling | Native window/presentation; optional bounded diagnostic counters |
 | `capture.rs` | Actual production UI rendered offscreen with isolated fixtures | Writes a selected client-area PNG and metadata, then exits |
 
 The worker sleeps on channel receive when idle. During one active removal it uses a one-second receive timeout, nonblocking `RunningUninstaller::try_wait` and a read-only probe of the exact registration in both registry views. No inventory/icon rescan runs on that timer. Only changed status or errors publish an event and wake egui. Long update operations and additional removals are disabled during observation.
+
+At startup the worker publishes saved appearance as soon as settings are read, then sends the initial inventory and warnings when ready. The window shows the loading view only while it needs this data. It shares the application mark with the main header and adds no animation timer or minimum display time.
 
 The UI uses filtered/sorted index snapshots and virtual rows for the installed-app list. A viewport layout reserves each row's current height but only constructs visible row widgets, allowing one removed row and its gap to collapse without rebuilding hundreds of widgets. It does not scan the registry/filesystem, hash files, wait for uninstallers, or perform network work in a frame callback. Snapshots are cloned only when submitting work or publishing a changed result. Busy spinners repaint during pending work; the idle app does not request continuous redraws. A bounded isolated runtime gate measured zero settled UI/raster/presentation work in visible, hidden and restored states after a live fixture transition. Hands-on responsiveness, native scaling and broader platform compatibility remain separate checks.
 

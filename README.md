@@ -2,10 +2,11 @@
 
 A Windows desktop application for reviewing installed programs, running their registered uninstallers, and deciding what to do with proven leftovers. Original implementation and interface; no affiliation with Revo or use of competitor code/assets.
 
-**Version:** 0.2.0. Windows x64 portable application with six interface languages and saved light/dark themes. Prior 0.1.2 evidence covers CPU/GDI rendering and isolated idle/hidden/restore behavior. The 0.2.0 interface changes have automated source/fixture checks; refreshed screenshots, runtime measurements and hands-on checks remain pending.
+**Version 0.3.0.** AppUninstaller is a portable Windows x64 application with six interface languages and saved light and dark themes. Download the executable and its checksum from the [latest Windows release](https://github.com/siarheisinelnikau/app-uninstaller/releases/latest).
 
 ## What works in the code
 
+- A branded loading view appears while Windows registrations are read, then gives way to the Applications list as soon as it is ready. Supported launches in the same Windows data profile share one application session.
 - Read-only inventory of current-user/all-users registrations in 32-bit and 64-bit registry views. Shows publisher, version, estimated size and registered icon when supplied. Mirrored registrations are merged; search and sorting are available.
 - A two-step uninstall workflow: inspect the executable and arguments, explicitly accept, then run the publisher's registered action. Commands never pass through `cmd`, PowerShell or interpolated shell text. MSI registrations use their validated product code with interactive `/x` and `/norestart`.
 - If Windows reports that administrator permission is required (error 740), offer **Run as administrator…** for that reviewed uninstaller. Clicking it revalidates the registration and requests Windows UAC approval. AppUninstaller keeps its own permissions. Canceling UAC launches nothing and allows another explicit retry.
@@ -35,7 +36,7 @@ Set-Location E:\work\github\app-uninstaller
 
 The source checkout requires the sibling `../rust-auto-updator/crates/rust-auto-updator` workspace (the reusable update core). Obtain both sources together; the updater is not yet published as a registry package, and standalone CI must provision this sibling before building.
 
-Omit `-Offline` only when dependency downloads are available and desired. Cargo uses two jobs and this repository's `target` folder. Packaging writes `dist/AppUninstaller-v0.2.0.exe`, `SHA256SUMS.txt` and license notices. It never executes the application or publishes anything. Run the EXE manually only when interactive testing is authorized.
+Omit `-Offline` only when dependency downloads are available and desired. Cargo uses two jobs and this repository's `target` folder. Packaging writes `dist/AppUninstaller-v0.3.0.exe`, `SHA256SUMS.txt` and license notices. It never executes the application or publishes anything. Run the EXE manually only when interactive testing is authorized.
 
 The executable contains third-party license/font notices under Settings; `THIRD_PARTY_NOTICES.txt` also accompanies packaged artifacts. Refresh it after dependency changes with `python scripts/notices.py` using the local Cargo cache.
 
@@ -70,7 +71,7 @@ Keep the JSON journal with its quarantine folder. If the journal is lost, the fo
 
 See [verification record](docs/VERIFICATION.md), [architecture](docs/ARCHITECTURE.md), [manual validation](docs/MANUAL_TESTS.md) and [release notes](docs/RELEASE_NOTES.md).
 
-The images below are historical 0.1.2 evidence and do not show the new 0.2.0 language/theme controls. Refreshed main/settings captures and translated dark-theme layout review are pending because this task preserves the repository’s no-application-launch restriction. These are real client-area PNGs saved by the packaged application's production UI components and CPU rasterizer. They use deterministic sample registrations, contain no personal inventory, and do not show native Windows chrome. All actions are disabled in capture mode.
+The images below are historical 0.1.2 captures from the packaged application's production UI and CPU rasterizer. They show deterministic sample registrations in the client area with actions disabled. Current startup, Applications and Settings captures, translated dark-theme layout review, and CPU/GDI idle and restore measurements for 0.3.0 are pending.
 
 ![Installed applications and registered uninstall action](docs/screenshots/applications.png)
 
@@ -114,7 +115,7 @@ To reproduce static captures without desktop automation:
 ./scripts/capture.ps1
 ```
 
-Each capture runs offscreen, waits for stable layout, saves a PNG plus metadata, and exits with a finite frame/time budget. `--screenshot ABSOLUTE_PATH --screen SCREEN [--size WIDTHxHEIGHT]` is a developer-only mode, not part of consumer settings. Screens include `applications`, `settings`, `leftovers`, `quarantine`, `applications-unavailable`, `applications-removing`, `applications-removed`, `applications-collapsing`, `applications-administrator` and `applications-uac-cancelled`. Temporal screenshots freeze the fixture clock. Captures verify visual layout, not keyboard/mouse behavior or normal hidden operation.
+Each capture runs offscreen, waits for stable layout, saves a PNG plus metadata, and exits with a finite frame and time budget. Use `--screenshot ABSOLUTE_PATH --screen SCREEN [--size WIDTHxHEIGHT]` to select `startup`, `applications`, `settings`, `leftovers`, `quarantine`, or a removal scenario. Removal captures freeze the fixture clock. Use the runtime gate for keyboard and mouse behavior and settled window measurements.
 
 For the separate bounded runtime gate, run `./scripts/verify-rendering.ps1`. It uses 840 isolated sample registrations and a live removal-row transition, shows/hides/restores only its own nonactivating, pointer-transparent test window, records CPU and actual UI/raster/presentation counters, and exits after three settled five-second intervals (36-second internal limit). It never accesses the registry, network, normal settings or real leftovers. A nonzero input count invalidates a quiet sample. See the evidence record for results and remaining limits.
 

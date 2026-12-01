@@ -671,6 +671,13 @@
     "El elemento permanece en la lista hasta poder comprobar su registro.",
     "L’elemento resta nell’elenco finché non sarà possibile verificare la registrazione."
   ],
+  "Skip animation": [
+    "Пропустить анимацию",
+    "Passer l’animation",
+    "Animation überspringen",
+    "Omitir la animación",
+    "Salta l’animazione"
+  ],
   "Show splash screen on launch": [
     "Показывать заставку при запуске",
     "Afficher l’écran de démarrage au lancement",

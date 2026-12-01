@@ -49,6 +49,8 @@ struct RemovalView {
 pub struct Desktop {
     worker: Option<Worker>,
     startup: Startup,
+    splash: startup::Splash,
+    reduced_motion: bool,
     mark: Option<egui::TextureHandle>,
     page: Page,
     apps: Vec<InstalledApp>,
@@ -84,8 +86,15 @@ impl Desktop {
     /// Isolated real UI with deterministic data and no worker or external effects.
     pub fn preview(ctx: &egui::Context, screen: &str) -> anyhow::Result<Self> {
         let mut app = Self::create(ctx, None);
-        if screen == "startup" {
+        let splash_frame = match screen {
+            "startup" => Some(0.),
+            "startup-reveal" => Some(0.62),
+            "startup-handoff" => Some(0.9),
+            _ => None,
+        };
+        if let Some(progress) = splash_frame {
             app.startup = Startup::Inventory;
+            app.splash.freeze(progress);
             return Ok(app);
         }
         app.startup = Startup::Ready;
@@ -248,14 +257,23 @@ impl Desktop {
         }
         Ok(app)
     }
+    #[cfg(windows)]
     pub fn new(ctx: &egui::Context, instance: crate::instance::InstanceGuard) -> Self {
-        Self::create(ctx, Some(Worker::start(ctx.clone(), instance)))
+        let mut app = Self::create(ctx, Some(Worker::start(ctx.clone(), instance)));
+        app.reduced_motion = startup::windows_reduces_motion();
+        app
     }
     fn create(ctx: &egui::Context, worker: Option<Worker>) -> Self {
         crate::design::configure(ctx);
+        let mut splash = startup::Splash::default();
+        if worker.is_some() {
+            splash.start();
+        }
         Self {
             worker,
             startup: Startup::Preferences,
+            splash,
+            reduced_motion: false,
             mark: None,
             page: Page::Applications,
             apps: vec![],
@@ -290,6 +308,15 @@ impl Desktop {
     }
     pub fn use_live_preview_clock(&mut self) {
         self.preview_now = None;
+    }
+    #[cfg(windows)]
+    pub(crate) fn preview_fast_launch(&mut self) {
+        self.splash.start();
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn splash_drawn(&self) -> bool {
+        self.splash.drawn
     }
     fn apply_removal(&mut self, update: crate::worker::RemovalUpdate, now: Instant) {
         let crate::worker::RemovalUpdate {
@@ -1191,8 +1218,15 @@ impl Desktop {
             .mark
             .get_or_insert_with(|| crate::branding::load_mark(ctx))
             .id();
-        if self.startup == Startup::Inventory && self.settings.show_splash_on_launch {
-            startup::show(ctx, &self.settings, mark);
+        if self.startup != Startup::Preferences
+            && self.splash.show(
+                ctx,
+                &self.settings,
+                mark,
+                self.startup == Startup::Inventory,
+                self.reduced_motion,
+            )
+        {
             return;
         }
         self.update_removed_rows(ctx);
@@ -1327,13 +1361,14 @@ mod tests {
             events.send(Event::Starting(settings.clone())).unwrap();
             assert!(app.receive_background(&ctx));
             assert!(app.launch_ready());
-            let frame_text = |app: &mut Desktop| {
+            let frame_text = |app: &mut Desktop, time| {
                 let frame = ctx.run(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
                             egui::vec2(900., 620.),
                         )),
+                        time: Some(time),
                         ..Default::default()
                     },
                     |ctx| app.update(ctx),
@@ -1347,7 +1382,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             };
-            let text = frame_text(&mut app);
+            let text = frame_text(&mut app, 0.);
             // Both views can say that inventory is loading. Only Applications has its heading.
             assert_eq!(
                 text.iter().any(|s| s == inventory_title),
@@ -1371,9 +1406,43 @@ mod tests {
                     warnings: vec![],
                 })
                 .unwrap();
-            assert!(frame_text(&mut app).iter().any(|s| s == inventory_title));
+            let fast_launch = frame_text(&mut app, 0.25);
+            let skip = Language::Russian.text("Skip animation");
+            assert_eq!(fast_launch.iter().any(|s| s == skip), show_splash_on_launch);
+            let completed = frame_text(&mut app, 1.4);
+            assert!(completed.iter().any(|s| s == inventory_title));
+            assert!(!completed.iter().any(|s| s == skip));
             assert!(!app.busy);
         }
+    }
+
+    #[test]
+    fn escape_skips_the_scene_while_inventory_is_still_loading() {
+        let ctx = egui::Context::default();
+        let (worker, events) = Worker::test_channel();
+        let mut app = Desktop::create(&ctx, Some(worker));
+        events.send(Event::Starting(Settings::default())).unwrap();
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900., 620.),
+            )),
+            time: Some(0.),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| app.update(ctx));
+        assert!(app.splash.drawn);
+        input.time = Some(0.2);
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = ctx.run(input, |ctx| app.update(ctx));
+        assert!(!app.splash.drawn);
+        assert!(app.busy);
     }
 
     #[test]

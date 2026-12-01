@@ -74,4 +74,10 @@ Administrator-state review confirmed a concise permission-needed or canceled sta
 
 Hands-on responsiveness after this renderer change still needs user confirmation. No Computer Use was used for the final verification. Keyboard navigation, native menus/chrome, OS DPI transitions, actual minimization, live icon-enumeration startup cost, actual UAC approval/cancellation/policy errors, elevated publisher process handles, real publisher removal/registration probing, ACL/stream preservation and a published-release update/restart remain unverified. The state model and real UI transition were tested with fixtures; no destructive end-to-end removal was performed. GPU utilization/wait telemetry was not sampled; Windows composition is outside the application's CPU-rasterization claim.
 
-The original unattended implementation used 16 fixture tests and compile-only checks. A later user-authorized GUI opening exposed lag; the final CPU/GDI and isolated visual/runtime evidence above supersede those initial rendering limitations. The app remains an unpublished local first version, not a claim of production readiness. See [manual validation](MANUAL_TESTS.md).
+The original unattended implementation used 16 fixture tests and compile-only checks. A later user-authorized GUI opening exposed lag. The CPU/GDI and isolated visual and runtime evidence above superseded those initial rendering limitations. See [manual validation](MANUAL_TESTS.md).
+
+## Animated launch in 0.3.2
+
+The Windows x64 release binary presented the fast-launch fixture's splash for 1,166 ms across 65 presentations. The CPU/Win32 GDI diagnostic recorded five consecutive settled samples with zero UI, raster or presentation work in each of the visible, hidden and restored states. The maximum measured draw was 26.9 ms. The restored window reused its retained bitmap. The probe received no keyboard or pointer input.
+
+The packaged application produced the README's opening, reveal and handoff PNGs at 1120×760. The native frame recorder captured the first visible frame through the first Applications frame in a separate isolated fixture run. Focused tests cover the saved splash preference, Escape dismissal and the reduced-motion decision. Manual operating-system preference changes and hands-on accessibility testing remain separate checks.

@@ -1,5 +1,9 @@
 # AppUninstaller — release notes
 
+## 0.3.2 — animated launch
+
+Adds a short animated app archive with a direct skip action and support for the Windows animation preference. See the [0.3.2 release description](../release/notes/0.3.2.md).
+
 ## 0.3.1 — optional launch splash
 
 Adds a saved **Show splash screen on launch** preference in Settings. Disabling it opens the Applications view while the inventory loads. See the [0.3.1 release description](../release/notes/0.3.1.md). Windows x64 portable package `AppUninstaller-v0.3.1.exe`.

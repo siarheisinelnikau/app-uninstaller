@@ -50,6 +50,7 @@ struct Canvas {
     occluded: bool,
     needs_exposure: bool,
     initial_show_pending: bool,
+    first_splash_present: Option<Instant>,
 }
 impl Canvas {
     fn visible(&self) -> bool {
@@ -75,6 +76,14 @@ struct Counters {
     input_events: AtomicU64,
     visible: AtomicBool,
     phase: AtomicU64,
+    splash_presents: AtomicU64,
+    splash_visible_millis: AtomicU64,
+}
+
+#[derive(Clone, Copy)]
+enum Fixture {
+    Removal,
+    FastLaunch,
 }
 
 struct Host {
@@ -89,6 +98,8 @@ struct Host {
     urgent: bool,
     instance: Option<InstanceGuard>,
     cleanup: Option<PathBuf>,
+    fixture: Option<Fixture>,
+    recording: Option<crate::capture::StartupRecording>,
 }
 impl Host {
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -128,12 +139,23 @@ impl Host {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         }
         self.frame_interval = monitor_interval(&window);
-        let desktop = if let Some(instance) = &self.instance {
-            Desktop::new(&self.ctx, instance.clone())
-        } else {
-            let mut desktop = Desktop::preview(&self.ctx, "applications-removal-load")?;
-            desktop.use_live_preview_clock();
-            desktop
+        let desktop = match self.fixture {
+            Some(Fixture::FastLaunch) => {
+                let mut desktop = Desktop::preview(&self.ctx, "applications")?;
+                desktop.preview_fast_launch();
+                desktop
+            }
+            Some(Fixture::Removal) => {
+                let mut desktop = Desktop::preview(&self.ctx, "applications-removal-load")?;
+                desktop.use_live_preview_clock();
+                desktop
+            }
+            None => Desktop::new(
+                &self.ctx,
+                self.instance
+                    .clone()
+                    .expect("Live desktop holds the instance lock"),
+            ),
         };
         self.canvas = Some(Canvas {
             surface,
@@ -149,6 +171,7 @@ impl Host {
             occluded: false,
             needs_exposure: true,
             initial_show_pending: true,
+            first_splash_present: None,
         });
         Ok(())
     }
@@ -260,6 +283,20 @@ impl Host {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             canvas.needs_exposure = false;
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
+            let presenting_splash = canvas.desktop.splash_drawn();
+            if presenting_splash {
+                canvas.first_splash_present.get_or_insert_with(Instant::now);
+                self.counters
+                    .splash_presents
+                    .fetch_add(1, Ordering::Relaxed);
+            } else if let Some(first) = canvas.first_splash_present.take() {
+                self.counters
+                    .splash_visible_millis
+                    .store(first.elapsed().as_millis() as u64, Ordering::Relaxed);
+            }
+            if let Some(recording) = &mut self.recording {
+                recording.presented(Instant::now(), size, presenting_splash, &canvas.pixels);
+            }
             if !changed {
                 self.counters.cache_presents.fetch_add(1, Ordering::Relaxed);
             }
@@ -449,16 +486,45 @@ pub fn run(
     instance: InstanceGuard,
     cleanup: Option<PathBuf>,
 ) -> Result<()> {
-    run_internal(diagnostic_path, duration, Some(instance), cleanup)
+    run_internal(
+        diagnostic_path,
+        duration,
+        Some(instance),
+        cleanup,
+        None,
+        None,
+    )
 }
 pub fn verify(path: PathBuf) -> Result<()> {
-    run_internal(Some(path), Some(36), None, None)
+    run_internal(
+        Some(path),
+        Some(36),
+        None,
+        None,
+        Some(Fixture::Removal),
+        None,
+    )
+}
+pub fn verify_splash(path: PathBuf, frames: Option<PathBuf>) -> Result<()> {
+    let recording = frames
+        .map(crate::capture::StartupRecording::new)
+        .transpose()?;
+    run_internal(
+        Some(path),
+        Some(24),
+        None,
+        None,
+        Some(Fixture::FastLaunch),
+        recording,
+    )
 }
 fn run_internal(
     diagnostic_path: Option<PathBuf>,
     duration: Option<u64>,
     instance: Option<InstanceGuard>,
     cleanup: Option<PathBuf>,
+    fixture: Option<Fixture>,
+    recording: Option<crate::capture::StartupRecording>,
 ) -> Result<()> {
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
@@ -494,11 +560,16 @@ fn run_internal(
         urgent: false,
         instance,
         cleanup,
+        fixture,
+        recording,
     };
     event_loop.run_app(&mut host)?;
     drop(diagnostics);
     if let Some(error) = host.error {
         anyhow::bail!(error);
+    }
+    if let Some(recording) = host.recording {
+        recording.save()?;
     }
     Ok(())
 }
@@ -556,7 +627,7 @@ impl Diagnostics {
                 previous_ui = ui;
                 previous_raster = raster;
                 previous_presents = presents;
-                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"samples":samples});
+                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_millis.load(Ordering::Relaxed),"samples":samples});
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }

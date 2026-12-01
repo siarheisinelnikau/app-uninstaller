@@ -9,6 +9,20 @@ fn main() -> anyhow::Result<()> {
         return app_uninstaller::software::verify(std::path::PathBuf::from(&args[1]));
     }
     #[cfg(windows)]
+    if args.first().is_some_and(|arg| arg == "--verify-splash") {
+        let frames = match args.as_slice() {
+            [_, _] => None,
+            [_, _, flag, directory] if flag == "--frames" => {
+                Some(std::path::PathBuf::from(directory))
+            }
+            _ => anyhow::bail!("Expected --verify-splash REPORT [--frames DIRECTORY]"),
+        };
+        return app_uninstaller::software::verify_splash(
+            std::path::PathBuf::from(&args[1]),
+            frames,
+        );
+    }
+    #[cfg(windows)]
     if args.first().is_some_and(|arg| arg == "--screenshot") {
         anyhow::ensure!(
             args.len() == 4 || args.len() == 6,

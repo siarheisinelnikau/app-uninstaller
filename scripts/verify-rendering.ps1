@@ -1,4 +1,4 @@
-param([string]$Report = '.local/gui-qa/rendering-final.json')
+param([string]$Report = '.local/gui-qa/rendering-final.json', [switch]$Splash)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -10,7 +10,8 @@ try {
     $reportPath = [IO.Path]::GetFullPath((Join-Path $repo $Report))
     New-Item -ItemType Directory -Path (Split-Path -Parent $reportPath) -Force | Out-Null
     # An isolated fixture window deliberately shows, hides and restores itself, then exits.
-    $process = Start-Process -FilePath $exe -ArgumentList @('--verify-rendering', $reportPath) -PassThru
+    $probe = if ($Splash) { '--verify-splash' } else { '--verify-rendering' }
+    $process = Start-Process -FilePath $exe -ArgumentList @($probe, $reportPath) -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 1
     $process.Refresh()
     $graphicsModules = @($process.Modules | Where-Object { $_.ModuleName -match '^(opengl|d3d|dxgi|vulkan)' } | Select-Object -ExpandProperty ModuleName)
@@ -23,6 +24,10 @@ try {
     if ($result.pid -ne $process.Id -or -not $result.fixture) { throw 'Unexpected diagnostic process or workload' }
     if ($result.input_events -ne 0) { throw 'External input contaminated the quiet verification interval' }
     if ($result.cache_presentations -lt 1) { throw 'Restore did not present the retained bitmap' }
+    if ($Splash -and ($result.splash_presentations -lt 10 -or
+        $result.splash_visible_ms -lt 900 -or $result.splash_visible_ms -gt 1500)) {
+        throw "Unexpected splash pacing: $($result.splash_presentations) frames in $($result.splash_visible_ms) ms"
+    }
     foreach ($phase in @(0, 1, 2)) {
         $quietRun = 0
         $longestQuietRun = 0
@@ -38,5 +43,8 @@ try {
     $result | Add-Member -NotePropertyName loaded_graphics_api_modules -NotePropertyValue $graphicsModules
     $result | Add-Member -NotePropertyName binary_sha256 -NotePropertyValue (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $reportPath -Encoding utf8
+    if ($Splash) {
+        Write-Output "Measured $($result.splash_presentations) splash presentations over $($result.splash_visible_ms) ms."
+    }
     Write-Output "Verified PID $($result.pid): zero settled layout/raster/present work in visible, hidden and restored phases. Process exited."
 } finally { Pop-Location }

@@ -1,6 +1,9 @@
 //! The launch scene uses the same CPU renderer as the desktop.
 
-use crate::settings::Settings;
+use crate::{
+    design,
+    settings::{Settings, Theme},
+};
 use egui::{
     Color32, Context, LayerId, Mesh, Rect, RichText, Sense, TextureHandle, TextureId, UiBuilder,
     Vec2, emath::Rot2, pos2, vec2,
@@ -189,10 +192,11 @@ fn scene(
     let wipe = ease(progress, 0.74, 0.99);
     let merge = ease(progress, 0.74, 1.);
     let title_opacity = 1. - ease(progress, 0.72, 0.90);
-    let ink = Color32::from_rgb(15, 23, 35);
-    let slate = Color32::from_rgb(36, 54, 72);
-    let ivory = Color32::from_rgb(248, 239, 223);
-    let muted = Color32::from_rgb(194, 206, 214);
+    let colors = design::palette(settings.theme);
+    let studio_light = match settings.theme {
+        Theme::Dark => Color32::from_rgb(36, 54, 64),
+        Theme::Light => Color32::from_rgb(222, 230, 234),
+    };
     let curtain = Rect::from_min_max(screen.min, at(1. - wipe, 1.));
 
     let layer = LayerId::new(egui::Order::Foreground, egui::Id::new("launch-scene"));
@@ -201,7 +205,12 @@ fn scene(
     paint_gradient(
         &plate,
         screen,
-        [ink, slate, ink, Color32::from_rgb(26, 38, 51)],
+        [
+            colors.background,
+            studio_light,
+            colors.background,
+            colors.surface,
+        ],
     );
     if wipe > 0. {
         let edge = curtain.right();
@@ -267,7 +276,6 @@ fn scene(
     }
 
     let brand = at(0.05, 0.085);
-    let brand_style = |alpha| ivory.gamma_multiply(alpha);
     plate.image(
         mark,
         Rect::from_center_size(brand + vec2(14., 3.), vec2(28., 28.)),
@@ -279,7 +287,7 @@ fn scene(
         egui::Align2::LEFT_CENTER,
         "AppUninstaller",
         egui::FontId::proportional(27.),
-        brand_style(title_opacity),
+        colors.text.gamma_multiply(title_opacity),
     );
     if loading_inventory {
         plate.text(
@@ -287,7 +295,7 @@ fn scene(
             egui::Align2::LEFT_CENTER,
             settings.language.text("Loading installed applications…"),
             egui::FontId::proportional(14.),
-            muted.gamma_multiply(title_opacity),
+            colors.muted.gamma_multiply(title_opacity),
         );
     }
 
@@ -310,11 +318,12 @@ fn scene(
                     ui.set_opacity(1. - ease(progress, 0.82, 0.96));
                     ui.add(
                         egui::Button::new(
-                            RichText::new(settings.language.text("Skip animation")).color(ivory),
+                            RichText::new(settings.language.text("Skip animation"))
+                                .color(colors.text),
                         )
                         .corner_radius(6)
-                        .fill(ink)
-                        .stroke(egui::Stroke::new(1., slate)),
+                        .fill(colors.surface)
+                        .stroke(egui::Stroke::new(1., studio_light)),
                     )
                     .clicked()
                 },

@@ -10,7 +10,7 @@ use std::{
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::request_foreground;
+pub(crate) use windows::{request_foreground, window_handle};
 
 /// Keep the lock alive while either the desktop or its worker can access application data.
 #[derive(Clone, Debug)]
@@ -18,6 +18,8 @@ pub struct InstanceGuard {
     _lock: Arc<File>,
     #[cfg(windows)]
     pub(crate) activation: Arc<windows::Activation>,
+    #[cfg(windows)]
+    pub(crate) profile: Arc<Path>,
 }
 
 impl InstanceGuard {
@@ -46,6 +48,8 @@ impl InstanceGuard {
                 _lock: Arc::new(lock),
                 #[cfg(windows)]
                 activation: Arc::new(activation),
+                #[cfg(windows)]
+                profile: Arc::from(data),
             })),
             Err(TryLockError::WouldBlock) => {
                 #[cfg(windows)]

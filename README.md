@@ -18,7 +18,9 @@ A Windows desktop application for reviewing installed programs, running their re
 
 ## Language and appearance
 
-Open **Settings → Appearance & language**. **Language** offers English, Русский, Français, Deutsch, Español and Italiano. **Theme** has direct **Light** and **Dark** choices. Both apply immediately, persist for the next launch and keep existing update preferences and recovery data. English is the complete default/fallback language. Older settings files receive English and Light defaults; unsupported future display values fall back safely.
+Open **Settings → Appearance & language**. **Language** offers English, Русский, Français, Deutsch, Español and Italiano. **Theme** has direct **Light** and **Dark** choices. The selection applies to the opening scene and the working interface, and persists for the next launch. Dark is the default when the profile has no saved theme. English is the complete default and fallback language.
+
+The main window remembers its last normal position and size. If the Windows display layout changes, AppUninstaller fits the window to an available work area.
 
 Clear **Show splash screen on launch** to open Applications while the inventory loads. The choice is saved for the next launch. Existing profiles keep the splash enabled until this setting is changed.
 
@@ -73,19 +75,15 @@ Keep the JSON journal with its quarantine folder. If the journal is lost, the fo
 
 See [verification record](docs/VERIFICATION.md), [architecture](docs/ARCHITECTURE.md), [manual validation](docs/MANUAL_TESTS.md) and [release notes](docs/RELEASE_NOTES.md).
 
-The startup, Applications and Settings screenshots are client-area captures from the packaged 0.3.2 application and its production CPU rasterizer. The removal and recovery screenshots below are historical 0.1.2 captures. All use isolated fixtures.
+The launch scene, Applications and Settings below were captured from the 0.3.3 executable and its production CPU rasterizer. The removal and recovery screenshots are historical 0.1.2 captures. All use isolated fixtures.
 
-![An application card lifted from the illustrated launch archive](docs/screenshots/startup-reveal-0.3.2.png)
+![Application card lifting away from the archive in the Dark theme](docs/screenshots/startup-reveal-dark-0.3.3.webp)
 
-[Opening frame](docs/screenshots/startup-opening-0.3.2.png) · [Card reveal](docs/screenshots/startup-reveal-0.3.2.png) · [Handoff to Applications](docs/screenshots/startup-handoff-0.3.2.png)
+![Installed applications in the Dark theme](docs/screenshots/applications-dark-0.3.3.webp)
 
-![Installed applications and registered uninstall action](docs/screenshots/applications-0.3.2.png)
+![Settings in the Dark theme with the Light and Dark choices](docs/screenshots/settings-dark-0.3.3.webp)
 
-Installed applications: a focused list, readable installation details and a review action visible without scrolling, including at the minimum supported width.
-
-![Settings with the launch splash and startup update preferences](docs/screenshots/settings-0.3.2.png)
-
-Settings shows the installed version, independent launch splash and startup update preferences, manual update checking, and local recovery storage.
+[Light theme launch scene](docs/screenshots/startup-reveal-light-0.3.3.webp) · [Light theme Applications](docs/screenshots/applications-light-0.3.3.webp) · [Light theme Settings](docs/screenshots/settings-light-0.3.3.webp)
 
 ![Active uninstaller with automatically observed removal status](docs/screenshots/applications-removing.png)
 
@@ -121,7 +119,7 @@ To reproduce static captures without desktop automation:
 ./scripts/capture.ps1
 ```
 
-Each capture runs offscreen, waits for stable layout, saves a PNG plus metadata, and exits with a finite frame and time budget. Use `--screenshot ABSOLUTE_PATH --screen SCREEN [--size WIDTHxHEIGHT]` to select `startup`, `startup-reveal`, `startup-handoff`, `applications`, `settings`, `leftovers`, `quarantine`, or a removal scenario. Startup and removal captures freeze the fixture clock. Use the runtime gate for keyboard and mouse behavior and settled window measurements.
+Each capture runs offscreen, waits for stable layout, saves a PNG plus metadata, and exits with a finite frame and time budget. Use `--screenshot ABSOLUTE_PATH --screen SCREEN [--size WIDTHxHEIGHT] [--theme dark|light]` to select `startup`, `startup-reveal`, `startup-handoff`, `applications`, `settings`, `leftovers`, `quarantine`, or a removal scenario. Startup and removal captures freeze the fixture clock. Use the runtime gate for keyboard and mouse behavior and settled window measurements.
 
 For the separate bounded runtime gate, run `./scripts/verify-rendering.ps1`. It uses 840 isolated sample registrations and a live removal-row transition, shows/hides/restores only its own nonactivating, pointer-transparent test window, records CPU and actual UI/raster/presentation counters, and exits after three settled five-second intervals (36-second internal limit). It never accesses the registry, network, normal settings or real leftovers. A nonzero input count invalidates a quiet sample. See the evidence record for results and remaining limits.
 

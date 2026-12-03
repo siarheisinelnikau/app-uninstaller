@@ -3,6 +3,7 @@ use crate::{
     instance::InstanceGuard,
     repaint::{Repaint, SceneCache},
     ui::Desktop,
+    window_placement::Placement,
 };
 use anyhow::Result;
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
@@ -54,8 +55,18 @@ struct Canvas {
     initial_show_pending: bool,
     first_splash_present: Option<Instant>,
     activation_restore_started: Option<Instant>,
+    placement: Option<Placement>,
+    normal_frame_presented: bool,
 }
 impl Canvas {
+    fn remember_placement(&mut self) {
+        if self.normal_frame_presented
+            && let Some(placement) = &mut self.placement
+        {
+            placement.remember(&self.window);
+        }
+    }
+
     fn visible(&self) -> bool {
         let size = self.window.inner_size();
         !self.occluded
@@ -136,6 +147,10 @@ impl Host {
                     .with_window_icon(Some(icon.clone())),
             )?,
         );
+        let placement = self
+            .instance
+            .as_ref()
+            .map(|session| Placement::restore(session.profile.clone(), &window));
         // winit's generic window icon sets ICON_SMALL; set ICON_BIG for taskbar/Alt-Tab.
         use winit::platform::windows::WindowExtWindows;
         window.set_taskbar_icon(Some(icon));
@@ -211,6 +226,8 @@ impl Host {
             initial_show_pending: true,
             first_splash_present: None,
             activation_restore_started: None,
+            placement,
+            normal_frame_presented: false,
         });
         Ok(())
     }
@@ -326,6 +343,10 @@ impl Host {
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
             let presenting_splash = canvas.desktop.splash_drawn();
             let presented_at = Instant::now();
+            if !presenting_splash && !canvas.normal_frame_presented {
+                canvas.normal_frame_presented = true;
+                canvas.remember_placement();
+            }
             if let Some(started) = canvas.activation_restore_started.take() {
                 self.counters
                     .activation_restore_presents
@@ -475,11 +496,13 @@ impl ApplicationHandler<Event> for Host {
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                canvas.remember_placement();
                 canvas.needs_exposure = true;
                 self.urgent = true;
                 self.repaint.invalidate()
             }
             WindowEvent::Moved(_) => {
+                canvas.remember_placement();
                 self.frame_interval = monitor_interval(&canvas.window);
                 if response.repaint {
                     self.repaint.invalidate();
@@ -574,6 +597,12 @@ impl ApplicationHandler<Event> for Host {
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.ctx.set_request_repaint_callback(|_| {});
+        if let Some(canvas) = &mut self.canvas {
+            canvas.remember_placement();
+            if let Some(placement) = &canvas.placement {
+                let _ = placement.save();
+            }
+        }
         if let (Some(instance), Some(canvas)) = (&self.instance, &self.canvas) {
             instance.activation.unpublish_window(&canvas.window);
         }
@@ -750,6 +779,7 @@ impl Diagnostics {
             let mut previous_ui = 0;
             let mut previous_raster = 0;
             let mut previous_presents = 0;
+            let mut previous_input = 0;
             let mut samples = vec![];
             let mut quiet_samples = 0;
             let logical_processors = std::thread::available_parallelism().map_or(1, usize::from);
@@ -761,17 +791,21 @@ impl Diagnostics {
                 let ui = counters.ui.load(Ordering::Relaxed);
                 let raster = counters.raster.load(Ordering::Relaxed);
                 let presents = counters.presents.load(Ordering::Relaxed);
+                let input = counters.input_events.load(Ordering::Relaxed);
                 let one_core_percent = cpu
                     .zip(previous_cpu)
                     .map(|(after, before)| 100. * (after - before) / elapsed);
-                samples.push(serde_json::json!({"elapsed_seconds":start.elapsed().as_secs_f64(),"phase":counters.phase.load(Ordering::Relaxed),"visible":counters.visible.load(Ordering::Relaxed),"one_core_percent":one_core_percent,"machine_percent":one_core_percent.map(|value|value/logical_processors as f64),"ui_passes":ui-previous_ui,"rasterizations":raster-previous_raster,"presentations":presents-previous_presents}));
-                let quiet =
-                    ui == previous_ui && raster == previous_raster && presents == previous_presents;
+                samples.push(serde_json::json!({"elapsed_seconds":start.elapsed().as_secs_f64(),"phase":counters.phase.load(Ordering::Relaxed),"visible":counters.visible.load(Ordering::Relaxed),"one_core_percent":one_core_percent,"machine_percent":one_core_percent.map(|value|value/logical_processors as f64),"ui_passes":ui-previous_ui,"rasterizations":raster-previous_raster,"presentations":presents-previous_presents,"input_events":input-previous_input}));
+                let quiet = ui == previous_ui
+                    && raster == previous_raster
+                    && presents == previous_presents
+                    && input == previous_input;
                 previous_cpu = cpu;
                 previous_time = now;
                 previous_ui = ui;
                 previous_raster = raster;
                 previous_presents = presents;
+                previous_input = input;
                 let phase = counters.phase.load(Ordering::Relaxed);
                 let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle != Lifecycle::Live,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_millis.load(Ordering::Relaxed),"activation_messages":counters.activation_messages.load(Ordering::Relaxed),"activation_requests":counters.activation_requests.load(Ordering::Relaxed),"restored_by_activation":counters.restored_by_activation.load(Ordering::Relaxed),"activation_restore_presents":counters.activation_restore_presents.load(Ordering::Relaxed),"activation_restore_ms":counters.activation_restore_ms.load(Ordering::Relaxed),"samples":samples});
                 if let Some(parent) = path.parent() {

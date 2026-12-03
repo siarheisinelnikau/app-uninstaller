@@ -14,6 +14,8 @@ pub mod settings;
 pub mod software;
 pub mod ui;
 pub mod updater;
+#[cfg(windows)]
+mod window_placement;
 pub mod worker;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

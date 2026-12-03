@@ -46,26 +46,46 @@ fn main() -> anyhow::Result<()> {
     }
     #[cfg(windows)]
     if args.first().is_some_and(|arg| arg == "--screenshot") {
-        anyhow::ensure!(
-            args.len() == 4 || args.len() == 6,
-            "Expected --screenshot PATH --screen NAME [--size WIDTHxHEIGHT]"
-        );
-        anyhow::ensure!(args[2] == "--screen", "Expected --screen");
-        let size = if args.len() == 6 {
-            anyhow::ensure!(args[4] == "--size", "Expected --size");
-            let raw = args[5].to_string_lossy();
-            let (width, height) = raw
-                .split_once('x')
-                .ok_or_else(|| anyhow::anyhow!("Invalid size"))?;
-            [width.parse()?, height.parse()?]
-        } else {
-            [1120, 760]
+        use app_uninstaller::settings::Theme;
+
+        let [_, path, flag, screen, options @ ..] = args.as_slice() else {
+            anyhow::bail!(
+                "Expected --screenshot PATH --screen NAME [--size WIDTHxHEIGHT] [--theme dark|light]"
+            );
         };
+        anyhow::ensure!(flag == "--screen", "Expected --screen");
+        let mut size = [1120, 760];
+        let mut theme = Theme::default();
+        let pairs = options.chunks_exact(2);
+        anyhow::ensure!(
+            pairs.remainder().is_empty(),
+            "Missing screenshot option value"
+        );
+        for pair in pairs {
+            match pair[0].to_str() {
+                Some("--size") => {
+                    let raw = pair[1].to_string_lossy();
+                    let (width, height) = raw
+                        .split_once('x')
+                        .ok_or_else(|| anyhow::anyhow!("Invalid size"))?;
+                    size = [width.parse()?, height.parse()?];
+                }
+                Some("--theme") => {
+                    theme = match pair[1].to_str() {
+                        Some("dark") => Theme::Dark,
+                        Some("light") => Theme::Light,
+                        _ => anyhow::bail!("Expected a dark or light screenshot theme"),
+                    };
+                }
+                _ => anyhow::bail!("Unsupported screenshot option"),
+            }
+        }
         return app_uninstaller::capture::run(
-            std::path::Path::new(&args[1]),
-            &args[3].to_string_lossy(),
+            std::path::Path::new(path),
+            &screen.to_string_lossy(),
             size,
             1.,
+            theme,
         );
     }
     if args.first().is_some_and(|arg| arg == "--apply-update") {

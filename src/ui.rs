@@ -313,6 +313,11 @@ impl Desktop {
     pub fn use_live_preview_clock(&mut self) {
         self.preview_now = None;
     }
+
+    #[cfg(windows)]
+    pub(crate) fn preview_theme(&mut self, theme: Theme) {
+        self.settings.theme = theme;
+    }
     #[cfg(windows)]
     pub(crate) fn preview_fast_launch(&mut self) {
         self.splash.start();
@@ -1505,20 +1510,20 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = Desktop::preview(&ctx, "settings").unwrap();
         let previous = app.settings.clone();
-        app.settings.theme = Theme::Dark;
+        app.settings.theme = Theme::Light;
         app.settings.show_splash_on_launch = false;
         app.ensure_theme(&ctx);
-        assert!(ctx.style().visuals.dark_mode);
+        assert!(!ctx.style().visuals.dark_mode);
         assert_eq!(
             ctx.style().visuals.window_fill,
-            crate::design::palette(Theme::Dark).surface
+            crate::design::palette(Theme::Light).surface
         );
         // Capture previews cannot save. Immediate send failures must restore preferences too.
         app.save_preferences(previous);
         app.ensure_theme(&ctx);
-        assert_eq!(app.settings.theme, Theme::Light);
+        assert_eq!(app.settings.theme, Theme::Dark);
+        assert!(ctx.style().visuals.dark_mode);
         assert!(app.settings.show_splash_on_launch);
-        assert!(!ctx.style().visuals.dark_mode);
         assert!(app.error.is_some());
     }
     #[test]

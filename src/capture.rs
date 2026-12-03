@@ -130,7 +130,13 @@ fn write_rgb_png(path: &Path, dimensions: [u32; 2], pixels: &[u8]) -> Result<()>
     Ok(())
 }
 
-pub fn run(path: &Path, screen: &str, size: [u32; 2], scale: f32) -> Result<()> {
+pub fn run(
+    path: &Path,
+    screen: &str,
+    size: [u32; 2],
+    scale: f32,
+    theme: crate::settings::Theme,
+) -> Result<()> {
     ensure!(
         path.is_absolute(),
         "Screenshot output must be an absolute path"
@@ -144,6 +150,7 @@ pub fn run(path: &Path, screen: &str, size: [u32; 2], scale: f32) -> Result<()> 
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(scale);
     let mut desktop = Desktop::preview(&ctx, screen)?;
+    desktop.preview_theme(theme);
     let mut renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
     let width = (size[0] as f32 * scale).round() as usize;
     let height = (size[1] as f32 * scale).round() as usize;
@@ -193,7 +200,7 @@ pub fn run(path: &Path, screen: &str, size: [u32; 2], scale: f32) -> Result<()> 
             fs::write(
                 path.with_extension("json"),
                 serde_json::to_vec_pretty(
-                    &serde_json::json!({"version":crate::VERSION,"backend":"production CPU rasterizer","surface":"client area, offscreen","screen":screen,"scenario":"deterministic isolated fixtures; all actions disabled","physical_pixels":[width,height],"logical_size":size,"scale":scale,"frames":frame+1,"elapsed_ms":start.elapsed().as_millis()}),
+                    &serde_json::json!({"version":crate::VERSION,"backend":"production CPU rasterizer","surface":"client area, offscreen","screen":screen,"theme":theme,"scenario":"deterministic isolated fixtures; all actions disabled","physical_pixels":[width,height],"logical_size":size,"scale":scale,"frames":frame+1,"elapsed_ms":start.elapsed().as_millis()}),
                 )?,
             )?;
             return Ok(());

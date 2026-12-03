@@ -16,10 +16,10 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
-    Dark,
+    Light,
     #[default]
     #[serde(other)]
-    Light,
+    Dark,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -49,31 +49,18 @@ pub fn load(dir: &Path) -> Result<Settings> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 pub fn save(dir: &Path, settings: &Settings) -> Result<()> {
+    save_json(dir, "settings.json", settings)
+}
+
+pub(crate) fn save_json(dir: &Path, filename: &str, value: &impl Serialize) -> Result<()> {
     fs::create_dir_all(dir)?;
-    let temp = dir.join(format!("settings-{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(&temp, serde_json::to_vec_pretty(settings)?)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        // MoveFileEx replaces atomically; a failed write leaves previous settings intact.
-        unsafe extern "system" {
-            fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
-        }
-        let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<u16> = dir
-            .join("settings.json")
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0x1 | 0x8) } == 0 {
-            let error = std::io::Error::last_os_error();
-            let _ = fs::remove_file(temp);
-            return Err(error.into());
-        }
+    let temp = dir.join(format!("{filename}-{}.tmp", uuid::Uuid::new_v4()));
+    fs::write(&temp, serde_json::to_vec_pretty(value)?)?;
+    // Both paths share a directory. std applies the native long-path handling on Windows.
+    if let Err(error) = fs::rename(&temp, dir.join(filename)) {
+        let _ = fs::remove_file(&temp);
+        return Err(error.into());
     }
-    #[cfg(not(windows))]
-    fs::rename(temp, dir.join("settings.json"))?;
     Ok(())
 }
 
@@ -87,7 +74,7 @@ mod tests {
         assert!(!settings.check_on_startup);
         assert!(settings.show_splash_on_launch);
         assert_eq!(settings.language, crate::i18n::Language::English);
-        assert_eq!(settings.theme, Theme::Light);
+        assert_eq!(settings.theme, Theme::Dark);
     }
 
     #[test]
@@ -98,20 +85,24 @@ mod tests {
         .unwrap();
         assert!(!settings.check_on_startup);
         assert_eq!(settings.language, crate::i18n::Language::English);
-        assert_eq!(settings.theme, Theme::Light);
+        assert_eq!(settings.theme, Theme::Dark);
     }
 
     #[test]
     fn display_choices_survive_atomic_settings_roundtrip() {
-        let directory = tempfile::tempdir().unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let directory = temporary
+            .path()
+            .join("profile".repeat(18))
+            .join("settings".repeat(18));
         let settings = Settings {
             language: crate::i18n::Language::Russian,
-            theme: Theme::Dark,
+            theme: Theme::Light,
             check_on_startup: false,
             show_splash_on_launch: false,
         };
-        save(directory.path(), &settings).unwrap();
-        let restored = load(directory.path()).unwrap();
+        save(&directory, &settings).unwrap();
+        let restored = load(&directory).unwrap();
         assert_eq!(restored.language, settings.language);
         assert_eq!(restored.theme, settings.theme);
         assert!(!restored.check_on_startup);

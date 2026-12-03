@@ -1,15 +1,15 @@
-//! A finite opening scene, drawn by the same CPU renderer as the desktop.
+//! The launch scene uses the same CPU renderer as the desktop.
 
-use crate::{design, settings::Settings};
+use crate::settings::Settings;
 use egui::{
-    Align, Color32, Context, Layout, Rect, RichText, Stroke, StrokeKind, TextureHandle, TextureId,
-    UiBuilder, pos2, vec2,
+    Color32, Context, LayerId, Mesh, Rect, RichText, Sense, TextureHandle, TextureId, UiBuilder,
+    Vec2, emath::Rot2, pos2, vec2,
 };
 use std::{io::Cursor, time::Duration};
 
-const DURATION: f64 = 1.18;
-// This only affects the opening. The window host still coalesces frames and sleeps when hidden.
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const DURATION: f64 = 1.94;
+const FRAME_INTERVAL: Duration = Duration::from_millis(32);
+const UV: Rect = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
 
 #[derive(Default)]
 enum Playback {
@@ -23,9 +23,18 @@ enum Playback {
 #[derive(Default)]
 pub(super) struct Splash {
     playback: Playback,
-    archive: Option<TextureHandle>,
+    artwork: Option<Artwork>,
     attempted_artwork: bool,
     pub(super) drawn: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Frame(f32);
+
+impl Frame {
+    pub(super) fn reveals_desktop(self) -> bool {
+        self.0 >= 0.74
+    }
 }
 
 impl Splash {
@@ -39,21 +48,43 @@ impl Splash {
 
     fn dismiss(&mut self) {
         self.playback = Playback::Complete;
+        self.artwork = None;
     }
 
-    fn frame(&mut self, now: f64, enabled: bool, reduced_motion: bool) -> Option<(f32, bool)> {
-        if !enabled || reduced_motion {
+    #[cfg(any(windows, test))]
+    pub(super) fn presented(&mut self, ctx: &Context, render_time: Duration) {
+        if matches!(self.playback, Playback::Pending) {
+            let frame_time = ctx.input(|input| input.time);
+            self.playback = Playback::Live(frame_time + render_time.as_secs_f64());
+            ctx.request_repaint_after(FRAME_INTERVAL);
+        }
+    }
+
+    pub(super) fn begin_frame(
+        &mut self,
+        ctx: &Context,
+        settings: &Settings,
+        reduced_motion: bool,
+    ) -> Option<Frame> {
+        self.drawn = false;
+        if !settings.show_splash_on_launch
+            || reduced_motion
+            || (!matches!(self.playback, Playback::Complete)
+                && ctx
+                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+        {
             self.dismiss();
         }
+        let now = ctx.input(|input| input.time);
         match self.playback {
-            Playback::Pending => {
-                self.playback = Playback::Live(now);
-                Some((0., true))
-            }
+            Playback::Pending => Some(Frame(0.)),
             Playback::Live(start) if now - start < DURATION => {
-                Some((((now - start).max(0.) / DURATION) as f32, true))
+                let elapsed = (now - start).max(0.);
+                let remaining = Duration::from_secs_f64(DURATION - elapsed);
+                ctx.request_repaint_after(FRAME_INTERVAL.min(remaining));
+                Some(Frame((elapsed / DURATION) as f32))
             }
-            Playback::Still(progress) => Some((progress, false)),
+            Playback::Still(progress) => Some(Frame(progress)),
             _ => {
                 self.dismiss();
                 None
@@ -61,64 +92,77 @@ impl Splash {
         }
     }
 
-    pub(super) fn show(
+    pub(super) fn paint(
         &mut self,
         ctx: &Context,
         settings: &Settings,
         mark: TextureId,
         loading_inventory: bool,
-        reduced_motion: bool,
-    ) -> bool {
-        let now = ctx.input(|input| input.time);
-        let frame = self.frame(now, settings.show_splash_on_launch, reduced_motion);
-        self.drawn = false;
-        if let Some((progress, live)) = frame {
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                self.dismiss();
-            } else {
-                if !self.attempted_artwork {
-                    self.attempted_artwork = true;
-                    self.archive = load_archive(ctx);
-                }
-                self.drawn = true;
-                let skip = scene(
-                    ctx,
-                    settings,
-                    mark,
-                    self.archive.as_ref().map(TextureHandle::id),
-                    loading_inventory,
-                    progress,
-                );
-                if skip {
-                    self.dismiss();
-                    ctx.request_repaint();
-                } else if live {
-                    let remaining = Duration::from_secs_f64(DURATION * (1. - f64::from(progress)));
-                    ctx.request_repaint_after(FRAME_INTERVAL.min(remaining));
-                }
-                return true;
-            }
+        frame: Frame,
+        first_row: Option<Rect>,
+    ) {
+        if !self.attempted_artwork {
+            self.attempted_artwork = true;
+            self.artwork = Artwork::load(ctx);
         }
-        self.archive = None;
-        false
+        self.drawn = true;
+        if scene(
+            ctx,
+            settings,
+            mark,
+            self.artwork.as_ref(),
+            loading_inventory,
+            frame.0,
+            first_row,
+        ) {
+            self.dismiss();
+            ctx.request_discard("Skip the launch scene");
+        }
     }
 }
 
-fn load_archive(ctx: &Context) -> Option<TextureHandle> {
-    let data = include_bytes!("../../assets/startup-archive.png");
+struct Artwork {
+    drawer: TextureHandle,
+    card: TextureHandle,
+    stack: TextureHandle,
+}
+
+impl Artwork {
+    fn load(ctx: &Context) -> Option<Self> {
+        Some(Self {
+            drawer: load_sprite(
+                ctx,
+                "startup-drawer",
+                include_bytes!("../../assets/startup-drawer.png"),
+            )?,
+            card: load_sprite(
+                ctx,
+                "startup-card",
+                include_bytes!("../../assets/startup-card.png"),
+            )?,
+            stack: load_sprite(
+                ctx,
+                "startup-stack",
+                include_bytes!("../../assets/startup-stack.png"),
+            )?,
+        })
+    }
+}
+
+fn load_sprite(ctx: &Context, name: &str, data: &[u8]) -> Option<TextureHandle> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
     let mut pixels = vec![0; reader.output_buffer_size()?];
     let frame = reader.next_frame(&mut pixels).ok()?;
-    if frame.color_type != png::ColorType::Rgb {
+    if frame.color_type != png::ColorType::Rgba {
         return None;
     }
-    let image = egui::ColorImage::from_rgb(
+    let image = egui::ColorImage::from_rgba_unmultiplied(
         [frame.width as usize, frame.height as usize],
         &pixels[..frame.buffer_size()],
     );
-    Some(ctx.load_texture("startup-archive", image, egui::TextureOptions::LINEAR))
+    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
 }
 
 fn ease(progress: f32, start: f32, end: f32) -> f32 {
@@ -130,95 +174,149 @@ fn scene(
     ctx: &Context,
     settings: &Settings,
     mark: TextureId,
-    archive: Option<TextureId>,
+    art: Option<&Artwork>,
     loading_inventory: bool,
     progress: f32,
+    first_row: Option<Rect>,
 ) -> bool {
-    let colors = design::palette(settings.theme);
-    let l = settings.language;
-    let lift = ease(progress, 0.06, 0.42);
-    let travel = ease(progress, 0.38, 0.77);
-    let handoff = ease(progress, 0.77, 1.);
-    let ink = Color32::from_rgb(25, 38, 56);
-    let amber = Color32::from_rgb(243, 181, 126);
-    let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+    let screen = ctx.content_rect();
+    let size = screen.size();
+    let at = |x, y| screen.min + vec2(size.x * x, size.y * y);
+    let unit = size.x.min(size.y * 1.52);
+    let lift = ease(progress, 0.04, 0.48);
+    let arc = ease(progress, 0.38, 0.77);
+    let retreat = ease(progress, 0.23, 0.87);
+    let wipe = ease(progress, 0.74, 0.99);
+    let merge = ease(progress, 0.74, 1.);
+    let title_opacity = 1. - ease(progress, 0.72, 0.90);
+    let ink = Color32::from_rgb(15, 23, 35);
+    let slate = Color32::from_rgb(36, 54, 72);
+    let ivory = Color32::from_rgb(248, 239, 223);
+    let muted = Color32::from_rgb(194, 206, 214);
+    let curtain = Rect::from_min_max(screen.min, at(1. - wipe, 1.));
 
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(colors.background))
+    let layer = LayerId::new(egui::Order::Foreground, egui::Id::new("launch-scene"));
+    let painter = ctx.layer_painter(layer);
+    let plate = painter.with_clip_rect(curtain);
+    paint_gradient(
+        &plate,
+        screen,
+        [ink, slate, ink, Color32::from_rgb(26, 38, 51)],
+    );
+    if wipe > 0. {
+        let edge = curtain.right();
+        let shade = Color32::from_black_alpha((73. * (1. - wipe)) as u8);
+        let clear = Color32::TRANSPARENT;
+        paint_gradient(
+            &painter,
+            Rect::from_min_max(
+                pos2(edge, screen.top()),
+                pos2((edge + 22.).min(screen.right()), screen.bottom()),
+            ),
+            [shade, clear, clear, shade],
+        );
+    }
+
+    let drawer_center = at(0.485 + 0.26 * retreat, 0.63 + 0.17 * retreat);
+    let drawer_width = unit * (0.50 - 0.06 * retreat);
+    let drawer = Rect::from_center_size(drawer_center, vec2(drawer_width, drawer_width * 0.805));
+    let stack_width = drawer_width * (0.80 - 0.06 * lift);
+    let stack = Rect::from_center_size(
+        drawer_center
+            + vec2(
+                -drawer_width * 0.03 * lift,
+                -drawer_width * (0.04 + 0.05 * lift),
+            ),
+        vec2(stack_width, stack_width * 0.733),
+    );
+    let lip = Rect::from_min_max(
+        pos2(drawer.left(), drawer.top() + drawer.height() * 0.69),
+        drawer.right_bottom(),
+    );
+
+    let destination = first_row.unwrap_or_else(|| {
+        Rect::from_center_size(
+            screen.min + vec2(size.x * 0.255, 330.),
+            vec2(size.x * 0.46, 70.),
+        )
+    });
+    let center = at(
+        0.482 - 0.065 * lift + 0.174 * arc,
+        0.64 - 0.335 * lift + 0.036 * arc,
+    )
+    .lerp(destination.center(), merge);
+    let width = unit * (0.355 + 0.12 * lift + 0.025 * arc);
+    let card = Rect::from_center_size(
+        center,
+        vec2(
+            egui::lerp(width..=destination.width(), merge),
+            egui::lerp(width * 0.516..=destination.height(), merge),
+        ),
+    );
+    let angle = (-0.018 - 0.12 * lift + 0.188 * arc) * (1. - merge);
+    if let Some(art) = art {
+        plate.image(art.drawer.id(), drawer, UV, Color32::WHITE);
+        plate.image(art.stack.id(), stack, UV, Color32::WHITE);
+        let card_painter = if wipe == 0. { &plate } else { &painter };
+        draw_card(card_painter, card, art.card.id(), angle, merge);
+        if lift < 0.8 {
+            plate
+                .with_clip_rect(lip)
+                .image(art.drawer.id(), drawer, UV, Color32::WHITE);
+        }
+    }
+
+    let brand = at(0.05, 0.085);
+    let brand_style = |alpha| ivory.gamma_multiply(alpha);
+    plate.image(
+        mark,
+        Rect::from_center_size(brand + vec2(14., 3.), vec2(28., 28.)),
+        UV,
+        Color32::WHITE.gamma_multiply(title_opacity),
+    );
+    plate.text(
+        brand + vec2(42., 0.),
+        egui::Align2::LEFT_CENTER,
+        "AppUninstaller",
+        egui::FontId::proportional(27.),
+        brand_style(title_opacity),
+    );
+    if loading_inventory {
+        plate.text(
+            brand + vec2(42., 29.),
+            egui::Align2::LEFT_CENTER,
+            settings.language.text("Loading installed applications…"),
+            egui::FontId::proportional(14.),
+            muted.gamma_multiply(title_opacity),
+        );
+    }
+
+    egui::Area::new(layer.id)
+        .fixed_pos(screen.min)
+        .default_size(size)
+        .constrain(false)
+        .fade_in(false)
+        .order(layer.order)
+        .sense(Sense::click())
         .show(ctx, |ui| {
-            let screen = ui.max_rect();
-            let margin = screen.width() * 0.052;
-            let image_width = screen.width() * 0.59;
-            let image_height = image_width * 0.625;
-            let image = Rect::from_min_size(
-                pos2(
-                    screen.right() - margin - image_width,
-                    screen.center().y - image_height * 0.5,
-                ),
-                vec2(image_width, image_height),
-            );
-            let reveal = Rect::from_min_max(
-                pos2(image.left() + image.width() * handoff, image.top()),
-                image.right_bottom(),
-            );
-            let painter = ui.painter();
-            let plate = painter.with_clip_rect(reveal);
-            plate.rect_filled(image, 0., ink);
-            if let Some(texture) = archive {
-                // Small parallax keeps the stationary panel and the traveling card distinct.
-                let art = image.expand(5.).translate(vec2(-6. * travel, 4. * lift));
-                plate.image(texture, art, uv, Color32::WHITE);
+            ui.set_min_size(size);
+            if ui.is_sizing_pass() {
+                ctx.request_discard("Lay out the launch controls before presentation");
             }
-            plate.rect_stroke(image, 0., Stroke::new(1., colors.muted), StrokeKind::Inside);
-
-            let slot = pos2(
-                image.left() + 0.43 * image_width,
-                image.top() + 0.54 * image_height,
-            );
-            let center = slot
-                + vec2(
-                    image_width * (0.26 * travel + 0.33 * handoff),
-                    -image_height * (0.18 * lift + 0.14 * travel + 0.16 * handoff),
-                );
-            let card_width = image_width * (0.186 + 0.061 * lift - 0.03 * travel);
-            let card = Rect::from_center_size(center, vec2(card_width, card_width * 0.55));
-            paint_inventory_card(&plate, card, lift, travel, ink, amber);
-
-            let opening_text = pos2(screen.left() + margin, screen.center().y - 72.);
-            let title_pos = opening_text.lerp(screen.min + vec2(72., 16.), handoff);
-            let badge = (opening_text + vec2(15., -34.)).lerp(screen.min + vec2(42., 29.), handoff);
-            painter.image(
-                mark,
-                Rect::from_center_size(badge, vec2(32., 32.)),
-                uv,
-                Color32::WHITE,
-            );
-            let text_width = (image.left() - opening_text.x - 26.).max(230.);
+            let skip_position = at(0.05, 0.885);
             ui.scope_builder(
-                UiBuilder::new()
-                    .max_rect(Rect::from_min_size(title_pos, vec2(text_width, 154.)))
-                    .layout(Layout::top_down(Align::Min)),
+                UiBuilder::new().max_rect(Rect::from_min_size(skip_position, vec2(245., 32.))),
                 |ui| {
-                    ui.set_width(text_width);
-                    ui.label(
-                        RichText::new("AppUninstaller")
-                            .strong()
-                            .size(egui::lerp(39.0..=24.0, handoff))
-                            .color(colors.text),
-                    );
-                    if handoff > 0.55 {
-                        return false;
-                    }
-                    ui.label(
-                        RichText::new(l.text(if loading_inventory {
-                            "Loading installed applications…"
-                        } else {
-                            "Installed applications"
-                        }))
-                        .color(colors.muted),
-                    );
-                    ui.add_space(8.);
-                    ui.button(l.text("Skip animation")).clicked()
+                    ui.set_opacity(1. - ease(progress, 0.82, 0.96));
+                    ui.add(
+                        egui::Button::new(
+                            RichText::new(settings.language.text("Skip animation")).color(ivory),
+                        )
+                        .corner_radius(6)
+                        .fill(ink)
+                        .stroke(egui::Stroke::new(1., slate)),
+                    )
+                    .clicked()
                 },
             )
             .inner
@@ -226,50 +324,57 @@ fn scene(
         .inner
 }
 
-fn paint_inventory_card(
-    painter: &egui::Painter,
-    card: Rect,
-    lift: f32,
-    travel: f32,
-    ink: Color32,
-    amber: Color32,
-) {
-    let shadow = card.translate(vec2(6. + 9. * lift, 8. + 12. * lift));
-    painter.rect_filled(shadow, 9., Color32::BLACK.gamma_multiply(0.35));
-    painter.rect_filled(card, 9., ink);
-    painter.rect_stroke(card, 9., Stroke::new(1.5, amber), StrokeKind::Inside);
-
-    let origin = card.min + vec2(card.width() * 0.1, card.height() * 0.24);
-    let glyph_size = card.height() * 0.5;
-    let glyph = Rect::from_min_size(origin, vec2(glyph_size, glyph_size));
-    let blue = Color32::from_rgb(157, 196, 233);
-    painter.rect_filled(glyph, 5., blue);
-    let window = glyph.shrink(glyph_size * 0.21);
-    painter.rect_stroke(window, 2., Stroke::new(1.3, ink), StrokeKind::Inside);
-    let window_line = window.min + vec2(0., window.height() * 0.34);
-    painter.line_segment(
-        [window_line, window_line + vec2(window.width(), 0.)],
-        Stroke::new(1.2, ink),
-    );
-    let row = origin + vec2(glyph_size + card.width() * 0.075, glyph_size * 0.29);
-    for (offset, width) in [(0., 0.26), (glyph_size * 0.35, 0.18)] {
-        let start = row + vec2(0., offset);
-        painter.line_segment(
-            [start, start + vec2(card.width() * width, 0.)],
-            Stroke::new(2., blue),
-        );
+fn paint_gradient(painter: &egui::Painter, rect: Rect, colors: [Color32; 4]) {
+    let mut mesh = Mesh::default();
+    for (point, color) in [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
+    .into_iter()
+    .zip(colors)
+    {
+        mesh.colored_vertex(point, color);
     }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
 
-    let remove = pos2(card.right() - card.width() * 0.135, card.center().y);
-    let radius = card.height() * 0.15;
-    painter.circle_filled(remove, radius, amber.gamma_multiply(0.25 + 0.75 * travel));
-    painter.line_segment(
-        [
-            remove - vec2(radius * 0.55, 0.),
-            remove + vec2(radius * 0.55, 0.),
-        ],
-        Stroke::new(2., if travel > 0.55 { ink } else { amber }),
-    );
+fn draw_card(painter: &egui::Painter, card: Rect, id: TextureId, angle: f32, merge: f32) {
+    let rotation = Rot2::from_angle(angle);
+    let points = [
+        card.left_top(),
+        card.right_top(),
+        card.right_bottom(),
+        card.left_bottom(),
+    ]
+    .map(|point| card.center() + rotation * (point - card.center()));
+    let opacity = 1. - merge;
+    let shadow_offset = Vec2::new(8., 14.) * opacity;
+    let shadow = points.map(|point| point + shadow_offset);
+    painter.add(egui::Shape::convex_polygon(
+        shadow.to_vec(),
+        Color32::from_black_alpha((70. * opacity) as u8),
+        egui::Stroke::NONE,
+    ));
+    let mut mesh = Mesh::with_texture(id);
+    for (pos, uv) in points.into_iter().zip([
+        UV.left_top(),
+        UV.right_top(),
+        UV.right_bottom(),
+        UV.left_bottom(),
+    ]) {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv,
+            color: Color32::WHITE.gamma_multiply(opacity),
+        });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 #[cfg(windows)]
@@ -296,21 +401,72 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opening_finishes_and_disabled_or_reduced_motion_never_starts() {
+    fn opening_clock_waits_for_presentation_and_honors_motion_preferences() {
+        let ctx = Context::default();
+        let settings = Settings::default();
         let mut splash = Splash::default();
         splash.start();
-        assert_eq!(splash.frame(2., true, false), Some((0., true)));
-        assert!(splash.frame(3., true, false).unwrap().0 > 0.77);
-        assert_eq!(splash.frame(3.19, true, false), None);
-        assert_eq!(splash.frame(6., true, false), None);
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(5.),
+                ..Default::default()
+            },
+            |ctx| {
+                assert_eq!(splash.begin_frame(ctx, &settings, false).unwrap().0, 0.);
+            },
+        );
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(7.),
+                ..Default::default()
+            },
+            |ctx| {
+                assert_eq!(splash.begin_frame(ctx, &settings, false).unwrap().0, 0.);
+            },
+        );
+        splash.presented(&ctx, Duration::from_millis(100));
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(8.7),
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(
+                    splash
+                        .begin_frame(ctx, &settings, false)
+                        .unwrap()
+                        .reveals_desktop()
+                );
+            },
+        );
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(9.1),
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(splash.begin_frame(ctx, &settings, false).is_none());
+            },
+        );
         splash.start();
-        assert_eq!(splash.frame(0., false, false), None);
+        assert!(
+            splash
+                .begin_frame(
+                    &ctx,
+                    &Settings {
+                        show_splash_on_launch: false,
+                        ..settings.clone()
+                    },
+                    false
+                )
+                .is_none()
+        );
         splash.start();
-        assert_eq!(splash.frame(0., true, true), None);
+        assert!(splash.begin_frame(&ctx, &settings, true).is_none());
     }
 
     #[test]
-    fn bundled_archive_decodes() {
-        assert!(load_archive(&Context::default()).is_some());
+    fn bundled_archive_layers_decode() {
+        assert!(Artwork::load(&Context::default()).is_some());
     }
 }

@@ -23,6 +23,28 @@ fn main() -> anyhow::Result<()> {
         );
     }
     #[cfg(windows)]
+    if args.first().is_some_and(|arg| arg == "--verify-session") {
+        let [_, profile, report, options @ ..] = args.as_slice() else {
+            anyhow::bail!(
+                "Expected --verify-session PROFILE REPORT [--frames DIRECTORY | --reduce-motion]"
+            );
+        };
+        let (frames, reduce_motion) = match options {
+            [] => (None, false),
+            [flag] if flag == "--reduce-motion" => (None, true),
+            [flag, directory] if flag == "--frames" => {
+                (Some(std::path::PathBuf::from(directory)), false)
+            }
+            _ => anyhow::bail!("Invalid fixture session options"),
+        };
+        return app_uninstaller::software::verify_session(
+            std::path::Path::new(profile),
+            std::path::PathBuf::from(report),
+            frames,
+            reduce_motion,
+        );
+    }
+    #[cfg(windows)]
     if args.first().is_some_and(|arg| arg == "--screenshot") {
         anyhow::ensure!(
             args.len() == 4 || args.len() == 6,

@@ -8,7 +8,7 @@ use anyhow::Result;
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use std::{
     num::NonZeroU32,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -30,6 +30,7 @@ enum Event {
     WorkerActivity,
     DiagnosticExit,
     DiagnosticVisibility(bool),
+    DiagnosticMinimize,
 }
 impl From<egui_winit::accesskit_winit::Event> for Event {
     fn from(event: egui_winit::accesskit_winit::Event) -> Self {
@@ -52,6 +53,7 @@ struct Canvas {
     needs_exposure: bool,
     initial_show_pending: bool,
     first_splash_present: Option<Instant>,
+    activation_restore_started: Option<Instant>,
 }
 impl Canvas {
     fn visible(&self) -> bool {
@@ -79,12 +81,27 @@ struct Counters {
     phase: AtomicU64,
     splash_presents: AtomicU64,
     splash_visible_millis: AtomicU64,
+    activation_messages: AtomicU64,
+    activation_requests: AtomicU64,
+    restored_by_activation: AtomicU64,
+    activation_restore_presents: AtomicU64,
+    activation_restore_ms: AtomicU64,
 }
 
-#[derive(Clone, Copy)]
 enum Fixture {
     Removal,
     FastLaunch,
+    Session {
+        settings: crate::settings::Settings,
+        reduce_motion: bool,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Live,
+    ShowHide,
+    Relaunch,
 }
 
 struct Host {
@@ -100,10 +117,12 @@ struct Host {
     instance: Option<InstanceGuard>,
     cleanup: Option<PathBuf>,
     fixture: Option<Fixture>,
+    lifecycle: Lifecycle,
     recording: Option<crate::capture::StartupRecording>,
 }
 impl Host {
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let live = self.fixture.is_none();
         let icon = crate::branding::window_icon();
         let icon = winit::window::Icon::from_rgba(icon.rgba, icon.width, icon.height)?;
         let window = Rc::new(
@@ -111,7 +130,7 @@ impl Host {
                 Window::default_attributes()
                     .with_title("AppUninstaller")
                     .with_visible(false)
-                    .with_active(self.instance.is_some())
+                    .with_active(live)
                     .with_inner_size(LogicalSize::new(1120., 760.))
                     .with_min_inner_size(LogicalSize::new(900., 620.))
                     .with_window_icon(Some(icon.clone())),
@@ -133,14 +152,14 @@ impl Host {
             Some(8192),
         );
         input.init_accesskit(event_loop, &window, self.proxy.clone());
-        if self.instance.is_none() {
+        if !live {
             // The quiet diagnostic must not steal focus or consume unrelated mouse input.
             window
                 .set_cursor_hittest(false)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         }
         self.frame_interval = monitor_interval(&window);
-        let desktop = match self.fixture {
+        let desktop = match &self.fixture {
             Some(Fixture::FastLaunch) => {
                 let mut desktop = Desktop::preview(&self.ctx, "applications")?;
                 desktop.preview_fast_launch();
@@ -149,6 +168,14 @@ impl Host {
             Some(Fixture::Removal) => {
                 let mut desktop = Desktop::preview(&self.ctx, "applications-removal-load")?;
                 desktop.use_live_preview_clock();
+                desktop
+            }
+            Some(Fixture::Session {
+                settings,
+                reduce_motion,
+            }) => {
+                let mut desktop = Desktop::preview(&self.ctx, "applications")?;
+                desktop.preview_session(settings.clone(), *reduce_motion);
                 desktop
             }
             None => {
@@ -165,6 +192,9 @@ impl Host {
                 )
             }
         };
+        if let Some(instance) = &self.instance {
+            instance.activation.publish_window(&window)?;
+        }
         self.canvas = Some(Canvas {
             surface,
             _context: context,
@@ -180,6 +210,7 @@ impl Host {
             needs_exposure: true,
             initial_show_pending: true,
             first_splash_present: None,
+            activation_restore_started: None,
         });
         Ok(())
     }
@@ -197,6 +228,7 @@ impl Host {
         let size = canvas.window.inner_size();
         let size = [size.width, size.height];
         let mut changed = false;
+        let mut input_started = now;
         if (self.repaint.needs_ui(now) && (self.urgent || now >= self.next_frame))
             || canvas.bitmap.is_empty()
             || size != canvas.size
@@ -211,6 +243,7 @@ impl Host {
                 .entry(egui::ViewportId::ROOT)
                 .or_default();
             egui_winit::update_viewport_info(info, &self.ctx, &canvas.window, false);
+            input_started = Instant::now();
             let input = canvas.input.take_egui_input(&canvas.window);
             let output = self.ctx.run(input, |ctx| canvas.desktop.update(ctx));
             self.counters.ui.fetch_add(1, Ordering::Relaxed);
@@ -292,18 +325,34 @@ impl Host {
             canvas.needs_exposure = false;
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
             let presenting_splash = canvas.desktop.splash_drawn();
+            let presented_at = Instant::now();
+            if let Some(started) = canvas.activation_restore_started.take() {
+                self.counters
+                    .activation_restore_presents
+                    .fetch_add(1, Ordering::Relaxed);
+                self.counters.activation_restore_ms.store(
+                    presented_at.duration_since(started).as_millis() as u64,
+                    Ordering::Relaxed,
+                );
+            }
             if presenting_splash {
-                canvas.first_splash_present.get_or_insert_with(Instant::now);
+                if canvas.first_splash_present.is_none() {
+                    canvas.first_splash_present = Some(presented_at);
+                    canvas
+                        .desktop
+                        .splash_presented(&self.ctx, presented_at.duration_since(input_started));
+                }
                 self.counters
                     .splash_presents
                     .fetch_add(1, Ordering::Relaxed);
             } else if let Some(first) = canvas.first_splash_present.take() {
-                self.counters
-                    .splash_visible_millis
-                    .store(first.elapsed().as_millis() as u64, Ordering::Relaxed);
+                self.counters.splash_visible_millis.store(
+                    presented_at.duration_since(first).as_millis() as u64,
+                    Ordering::Relaxed,
+                );
             }
             if let Some(recording) = &mut self.recording {
-                recording.presented(Instant::now(), size, presenting_splash, &canvas.pixels);
+                recording.presented(presented_at, size, presenting_splash, &canvas.pixels);
             }
             if !changed {
                 self.counters.cache_presents.fetch_add(1, Ordering::Relaxed);
@@ -371,6 +420,13 @@ impl ApplicationHandler<Event> for Host {
             }
             Event::WorkerActivity => {}
             Event::DiagnosticExit => event_loop.exit(),
+            Event::DiagnosticMinimize => {
+                if let Some(canvas) = &mut self.canvas {
+                    canvas.window.set_minimized(true);
+                    self.repaint.queued = false;
+                    self.counters.phase.store(1, Ordering::Relaxed);
+                }
+            }
             Event::DiagnosticVisibility(visible) => {
                 if let Some(canvas) = &mut self.canvas {
                     canvas.window.set_visible(visible);
@@ -459,6 +515,39 @@ impl ApplicationHandler<Event> for Host {
                 }
             }
         }
+        if let Some(canvas) = &mut self.canvas
+            && !canvas.initial_show_pending
+            && let Some(instance) = &self.instance
+            && instance.activation.take_request()
+        {
+            self.counters
+                .activation_requests
+                .fetch_add(1, Ordering::Relaxed);
+            let requested_at = Instant::now();
+            let minimized = canvas.window.is_minimized() == Some(true);
+            let hidden = canvas.window.is_visible() == Some(false);
+            if hidden {
+                canvas.window.set_visible(true);
+            }
+            if minimized {
+                canvas.window.set_minimized(false);
+            }
+            crate::instance::request_foreground(&canvas.window);
+            if minimized || hidden {
+                canvas.occluded = false;
+                canvas.needs_exposure = true;
+                self.repaint.invalidate();
+                canvas.activation_restore_started = Some(requested_at);
+            }
+            if minimized && canvas.window.is_minimized() == Some(false) {
+                self.counters
+                    .restored_by_activation
+                    .fetch_add(1, Ordering::Relaxed);
+                if self.lifecycle == Lifecycle::Relaunch {
+                    self.counters.phase.store(2, Ordering::Relaxed);
+                }
+            }
+        }
         let visible = self.canvas.as_ref().is_some_and(Canvas::visible);
         self.counters.visible.store(visible, Ordering::Relaxed);
         let now = Instant::now();
@@ -485,6 +574,9 @@ impl ApplicationHandler<Event> for Host {
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.ctx.set_request_repaint_callback(|_| {});
+        if let (Some(instance), Some(canvas)) = (&self.instance, &self.canvas) {
+            instance.activation.unpublish_window(&canvas.window);
+        }
         self.canvas = None;
     }
 }
@@ -502,6 +594,7 @@ pub fn run(
         cleanup,
         None,
         None,
+        Lifecycle::Live,
     )
 }
 pub fn verify(path: PathBuf) -> Result<()> {
@@ -512,6 +605,7 @@ pub fn verify(path: PathBuf) -> Result<()> {
         None,
         Some(Fixture::Removal),
         None,
+        Lifecycle::ShowHide,
     )
 }
 pub fn verify_splash(path: PathBuf, frames: Option<PathBuf>) -> Result<()> {
@@ -525,8 +619,40 @@ pub fn verify_splash(path: PathBuf, frames: Option<PathBuf>) -> Result<()> {
         None,
         Some(Fixture::FastLaunch),
         recording,
+        Lifecycle::ShowHide,
     )
 }
+
+pub fn verify_session(
+    profile: &Path,
+    path: PathBuf,
+    frames: Option<PathBuf>,
+    reduce_motion: bool,
+) -> Result<()> {
+    anyhow::ensure!(
+        profile.is_absolute(),
+        "Use an absolute fixture profile directory"
+    );
+    let instance = InstanceGuard::try_acquire(profile)?
+        .ok_or_else(|| anyhow::anyhow!("The fixture profile already has a running instance"))?;
+    let settings = crate::settings::load(profile)?;
+    let recording = frames
+        .map(crate::capture::StartupRecording::new)
+        .transpose()?;
+    run_internal(
+        Some(path),
+        Some(24),
+        Some(instance),
+        None,
+        Some(Fixture::Session {
+            settings,
+            reduce_motion,
+        }),
+        recording,
+        Lifecycle::Relaunch,
+    )
+}
+
 fn run_internal(
     diagnostic_path: Option<PathBuf>,
     duration: Option<u64>,
@@ -534,8 +660,26 @@ fn run_internal(
     cleanup: Option<PathBuf>,
     fixture: Option<Fixture>,
     recording: Option<crate::capture::StartupRecording>,
+    lifecycle: Lifecycle,
 ) -> Result<()> {
-    let event_loop = EventLoop::<Event>::with_user_event().build()?;
+    let counters = Arc::new(Counters::default());
+    let mut builder = EventLoop::<Event>::with_user_event();
+    if let Some(instance) = &instance {
+        use windows_sys::Win32::UI::WindowsAndMessaging::MSG;
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+
+        let message = instance.activation.message;
+        let counters = counters.clone();
+        builder.with_msg_hook(move |raw| {
+            // SAFETY: winit supplies a pointer to the live Win32 MSG before dispatch.
+            if unsafe { (*raw.cast::<MSG>()).message } == message {
+                counters.activation_messages.fetch_add(1, Ordering::Relaxed);
+            }
+            // Keep normal Win32 dispatch. AboutToWait consumes the paired signal.
+            false
+        });
+    }
+    let event_loop = builder.build()?;
     let proxy = event_loop.create_proxy();
     let ctx = egui::Context::default();
     let repaint_proxy = proxy.clone();
@@ -547,16 +691,8 @@ fn run_internal(
             });
         }
     });
-    let counters = Arc::new(Counters::default());
-    let diagnostics = diagnostic_path.map(|path| {
-        Diagnostics::start(
-            path,
-            counters.clone(),
-            proxy.clone(),
-            duration,
-            instance.is_none(),
-        )
-    });
+    let diagnostics = diagnostic_path
+        .map(|path| Diagnostics::start(path, counters.clone(), proxy.clone(), duration, lifecycle));
     let mut host = Host {
         ctx,
         proxy,
@@ -570,6 +706,7 @@ fn run_internal(
         instance,
         cleanup,
         fixture,
+        lifecycle,
         recording,
     };
     event_loop.run_app(&mut host)?;
@@ -602,7 +739,7 @@ impl Diagnostics {
         counters: Arc<Counters>,
         proxy: EventLoopProxy<Event>,
         duration: Option<u64>,
-        lifecycle: bool,
+        lifecycle: Lifecycle,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();
@@ -615,7 +752,6 @@ impl Diagnostics {
             let mut previous_presents = 0;
             let mut samples = vec![];
             let mut quiet_samples = 0;
-            let mut lifecycle_phase = 0;
             let logical_processors = std::thread::available_parallelism().map_or(1, usize::from);
             loop {
                 std::thread::sleep(Duration::from_secs(1));
@@ -636,34 +772,38 @@ impl Diagnostics {
                 previous_ui = ui;
                 previous_raster = raster;
                 previous_presents = presents;
-                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_millis.load(Ordering::Relaxed),"samples":samples});
+                let phase = counters.phase.load(Ordering::Relaxed);
+                let report = serde_json::json!({"backend":"CPU / Win32 GDI","executable":std::env::current_exe().ok(),"pid":std::process::id(),"release_build":!cfg!(debug_assertions),"fixture":lifecycle != Lifecycle::Live,"ui_passes":ui,"rasterizations":raster,"presentations":presents,"unchanged_scenes":counters.equal.load(Ordering::Relaxed),"cache_presentations":counters.cache_presents.load(Ordering::Relaxed),"event_loop_wakeups":counters.wakeups.load(Ordering::Relaxed),"repaint_events":counters.repaint_events.load(Ordering::Relaxed),"input_events":counters.input_events.load(Ordering::Relaxed),"max_draw_ms":counters.max_frame_micros.load(Ordering::Relaxed) as f64/1000.,"splash_presentations":counters.splash_presents.load(Ordering::Relaxed),"splash_visible_ms":counters.splash_visible_millis.load(Ordering::Relaxed),"activation_messages":counters.activation_messages.load(Ordering::Relaxed),"activation_requests":counters.activation_requests.load(Ordering::Relaxed),"restored_by_activation":counters.restored_by_activation.load(Ordering::Relaxed),"activation_restore_presents":counters.activation_restore_presents.load(Ordering::Relaxed),"activation_restore_ms":counters.activation_restore_ms.load(Ordering::Relaxed),"samples":samples});
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 if let Ok(bytes) = serde_json::to_vec_pretty(&report) {
                     let _ = std::fs::write(&path, bytes);
                 }
-                if lifecycle {
-                    if quiet && counters.phase.load(Ordering::Relaxed) == lifecycle_phase {
+                if lifecycle != Lifecycle::Live {
+                    if quiet {
                         quiet_samples += 1;
                     } else {
                         quiet_samples = 0;
                     }
                     if quiet_samples >= 5 {
                         quiet_samples = 0;
-                        match lifecycle_phase {
-                            0 => {
+                        match (lifecycle, phase) {
+                            (Lifecycle::Relaunch, 0) => {
+                                let _ = proxy.send_event(Event::DiagnosticMinimize);
+                            }
+                            (Lifecycle::ShowHide, 0) => {
                                 let _ = proxy.send_event(Event::DiagnosticVisibility(false));
                             }
-                            1 => {
+                            (Lifecycle::ShowHide, 1) => {
                                 let _ = proxy.send_event(Event::DiagnosticVisibility(true));
                             }
-                            _ => {
+                            (_, 2) => {
                                 let _ = proxy.send_event(Event::DiagnosticExit);
                                 break;
                             }
+                            _ => {}
                         }
-                        lifecycle_phase += 1;
                     }
                 }
                 if duration.is_some_and(|seconds| start.elapsed().as_secs() >= seconds) {

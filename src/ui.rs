@@ -319,8 +319,24 @@ impl Desktop {
     }
 
     #[cfg(windows)]
+    pub(crate) fn preview_session(&mut self, settings: Settings, reduce_motion: bool) {
+        self.settings = settings;
+        self.reduced_motion = reduce_motion;
+        self.splash.start();
+    }
+
+    #[cfg(windows)]
     pub(crate) fn splash_drawn(&self) -> bool {
         self.splash.drawn
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn splash_presented(
+        &mut self,
+        ctx: &egui::Context,
+        render_time: std::time::Duration,
+    ) {
+        self.splash.presented(ctx, render_time);
     }
     fn apply_removal(&mut self, update: crate::worker::RemovalUpdate, now: Instant) {
         let crate::worker::RemovalUpdate {
@@ -706,7 +722,8 @@ impl Desktop {
     pub(crate) fn launch_ready(&self) -> bool {
         self.startup != Startup::Preferences
     }
-    fn applications(&mut self, _ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn applications(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
+        let mut first_row = None;
         let palette = crate::design::palette(self.settings.theme);
         let l = self.settings.language;
         ui.heading(l.text("Installed applications"));
@@ -806,6 +823,7 @@ impl Desktop {
                 for (index,y,height,progress) in rows {
                     let app=&self.apps[index];let selected=self.selected.as_ref()==Some(&app.id);
                     let rect=egui::Rect::from_min_size(origin+egui::vec2(0.,y),egui::vec2(width,height));
+                    if y == 0. { first_row = Some(rect); }
                     let mut row_ui=ui.new_child(egui::UiBuilder::new().id_salt(&app.id).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
                     row_ui.set_clip_rect(row_ui.clip_rect().intersect(rect));
                     if let Some(progress)=progress {row_ui.multiply_opacity(progress.fraction);}
@@ -893,7 +911,9 @@ impl Desktop {
                 });
             });
         });
+        first_row
     }
+
     fn leftovers(&mut self, ui: &mut egui::Ui) {
         let l = self.settings.language;
         let mut action = None;
@@ -1222,15 +1242,16 @@ impl Desktop {
             .mark
             .get_or_insert_with(|| crate::branding::load_mark(ctx))
             .id();
-        if self.startup != Startup::Preferences
-            && self.splash.show(
-                ctx,
-                &self.settings,
-                mark,
-                self.startup == Startup::Inventory,
-                self.reduced_motion,
-            )
-        {
+        let splash = if self.startup != Startup::Preferences {
+            self.splash
+                .begin_frame(ctx, &self.settings, self.reduced_motion)
+        } else {
+            None
+        };
+        let loading_inventory = self.startup == Startup::Inventory;
+        if let Some(frame) = splash.filter(|frame| !frame.reveals_desktop()) {
+            self.splash
+                .paint(ctx, &self.settings, mark, loading_inventory, frame, None);
             return;
         }
         self.update_removed_rows(ctx);
@@ -1302,6 +1323,7 @@ impl Desktop {
                 }
             });
         });
+        let mut first_row = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1310,7 +1332,7 @@ impl Desktop {
             )
             .show(ctx, |ui| {
                 if self.page == Page::Applications {
-                    self.applications(ctx, ui);
+                    first_row = self.applications(ui);
                 } else {
                     egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                         Page::Leftovers => self.leftovers(ui),
@@ -1322,6 +1344,16 @@ impl Desktop {
             });
         self.ensure_theme(ctx);
         self.confirmations(ctx);
+        if let Some(frame) = splash {
+            self.splash.paint(
+                ctx,
+                &self.settings,
+                mark,
+                loading_inventory,
+                frame,
+                first_row,
+            );
+        }
     }
 }
 fn size(bytes: Option<u64>, l: Language) -> String {
@@ -1387,6 +1419,7 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             let text = frame_text(&mut app, 0.);
+            app.splash.presented(&ctx, std::time::Duration::ZERO);
             // Both views can say that inventory is loading. Only Applications has its heading.
             assert_eq!(
                 text.iter().any(|s| s == inventory_title),
@@ -1413,7 +1446,7 @@ mod tests {
             let fast_launch = frame_text(&mut app, 0.25);
             let skip = Language::Russian.text("Skip animation");
             assert_eq!(fast_launch.iter().any(|s| s == skip), show_splash_on_launch);
-            let completed = frame_text(&mut app, 1.4);
+            let completed = frame_text(&mut app, 2.);
             assert!(completed.iter().any(|s| s == inventory_title));
             assert!(!completed.iter().any(|s| s == skip));
             assert!(!app.busy);

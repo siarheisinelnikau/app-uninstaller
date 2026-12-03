@@ -25,7 +25,7 @@ try {
     if ($result.input_events -ne 0) { throw 'External input contaminated the quiet verification interval' }
     if ($result.cache_presentations -lt 1) { throw 'Restore did not present the retained bitmap' }
     if ($Splash -and ($result.splash_presentations -lt 10 -or
-        $result.splash_visible_ms -lt 900 -or $result.splash_visible_ms -gt 1500)) {
+        $result.splash_visible_ms -lt 1600 -or $result.splash_visible_ms -gt 2200)) {
         throw "Unexpected splash pacing: $($result.splash_presentations) frames in $($result.splash_visible_ms) ms"
     }
     foreach ($phase in @(0, 1, 2)) {

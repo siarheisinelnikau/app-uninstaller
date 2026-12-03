@@ -6,7 +6,7 @@ A Windows desktop application for reviewing installed programs, running their re
 
 ## What works in the code
 
-- The optional opening animation lifts an entry from an illustrated app archive while Windows registrations load in the background. Press **Esc** or select **Skip animation** to open Applications immediately. Supported launches in the same Windows data profile share one application session.
+- The optional opening animation pulls a large application card out of a layered archive and reveals the live Applications list while Windows registrations load in the background. Press **Esc** or select **Skip animation** to go straight to Applications. Launching AppUninstaller again in the same Windows data profile brings back the existing window, including when it is minimized.
 - Read-only inventory of current-user/all-users registrations in 32-bit and 64-bit registry views. Shows publisher, version, estimated size and registered icon when supplied. Mirrored registrations are merged; search and sorting are available.
 - A two-step uninstall workflow: inspect the executable and arguments, explicitly accept, then run the publisher's registered action. Commands never pass through `cmd`, PowerShell or interpolated shell text. MSI registrations use their validated product code with interactive `/x` and `/norestart`.
 - If Windows reports that administrator permission is required (error 740), offer **Run as administrator…** for that reviewed uninstaller. Clicking it revalidates the registration and requests Windows UAC approval. AppUninstaller keeps its own permissions. Canceling UAC launches nothing and allows another explicit retry.
@@ -125,7 +125,7 @@ Each capture runs offscreen, waits for stable layout, saves a PNG plus metadata,
 
 For the separate bounded runtime gate, run `./scripts/verify-rendering.ps1`. It uses 840 isolated sample registrations and a live removal-row transition, shows/hides/restores only its own nonactivating, pointer-transparent test window, records CPU and actual UI/raster/presentation counters, and exits after three settled five-second intervals (36-second internal limit). It never accesses the registry, network, normal settings or real leftovers. A nonzero input count invalidates a quiet sample. See the evidence record for results and remaining limits.
 
-Run `./scripts/verify-rendering.ps1 -Splash` to measure the opening and settled states with a fast-launch fixture. The executable's `--verify-splash REPORT --frames DIRECTORY` option also saves the presented frames and timestamps for video encoding.
+Run `./scripts/verify-rendering.ps1 -Splash` to measure the opening and settled states with a fast-launch fixture. The executable's `--verify-splash REPORT --frames DIRECTORY` option also saves the presented frames and timestamps for video encoding. Run `--verify-session PROFILE REPORT` with an isolated absolute profile to exercise real relaunch activation using fixture data. After the test window minimizes itself, start a second copy with its process-local `LOCALAPPDATA` set to the parent of the fixture's `AppUninstaller` directory. The report records arrival of the Windows message, the restore, and the first presentation after it.
 
 ## License
 

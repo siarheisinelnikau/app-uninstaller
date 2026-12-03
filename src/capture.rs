@@ -45,9 +45,9 @@ impl StartupRecording {
         splash: bool,
         bgra: &[[u8; 4]],
     ) {
-        const MAX_FRAMES: usize = 45;
-        const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(28);
-        const RECORDING_PIXEL_BUDGET: usize = 2_000_000;
+        const MAX_FRAMES: usize = 76;
+        const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(30);
+        const RECORDING_PIXEL_BUDGET: usize = 1_100_000;
         if self.frames.last().is_some_and(|frame| !frame.splash)
             || (self.frames.is_empty() && !splash)
         {

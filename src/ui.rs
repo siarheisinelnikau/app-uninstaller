@@ -258,8 +258,12 @@ impl Desktop {
         Ok(app)
     }
     #[cfg(windows)]
-    pub fn new(ctx: &egui::Context, instance: crate::instance::InstanceGuard) -> Self {
-        let mut app = Self::create(ctx, Some(Worker::start(ctx.clone(), instance)));
+    pub fn new(
+        ctx: &egui::Context,
+        instance: crate::instance::InstanceGuard,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
+        let mut app = Self::create(ctx, Some(Worker::start(instance, wake)));
         app.reduced_motion = startup::windows_reduces_motion();
         app
     }

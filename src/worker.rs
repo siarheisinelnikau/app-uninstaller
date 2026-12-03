@@ -62,11 +62,11 @@ pub struct Worker {
     pub rx: Receiver<Event>,
 }
 
-struct RepaintOnWorkerExit(egui::Context);
+struct WakeOnWorkerExit<F: Fn()>(F);
 
-impl Drop for RepaintOnWorkerExit {
+impl<F: Fn()> Drop for WakeOnWorkerExit<F> {
     fn drop(&mut self) {
-        self.0.request_repaint();
+        (self.0)();
     }
 }
 struct State {
@@ -489,18 +489,18 @@ impl Worker {
         let (events, rx) = mpsc::sync_channel(16);
         (Self { tx, rx }, events)
     }
-    pub fn start(ctx: egui::Context, instance: InstanceGuard) -> Self {
+    pub fn start(instance: InstanceGuard, wake: impl Fn() + Send + 'static) -> Self {
         let (tx, commands) = mpsc::sync_channel::<Work>(2);
         let (events, rx) = mpsc::sync_channel::<Event>(16);
         let run = move || {
             // Closing the native window may leave a final operation finishing here.
             let _instance = instance;
-            let repaint = RepaintOnWorkerExit(ctx);
+            let wake_on_exit = WakeOnWorkerExit(wake);
             // Drop this sender before waking the UI so it can observe disconnection.
             let sender = events;
             let publish = |event| {
                 let connected = sender.send(event).is_ok();
-                repaint.0.request_repaint();
+                (wake_on_exit.0)();
                 connected
             };
             let Some((mut state, ready, startup)) = State::load(&publish) else {

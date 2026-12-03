@@ -2,7 +2,7 @@
 
 A Windows desktop application for reviewing installed programs, running their registered uninstallers, and deciding what to do with proven leftovers. Original implementation and interface; no affiliation with Revo or use of competitor code/assets.
 
-**Version 0.3.2.** AppUninstaller is a portable Windows x64 application with six interface languages and saved light and dark themes. Download the executable and its checksum from the [latest Windows release](https://github.com/siarheisinelnikau/app-uninstaller/releases/latest).
+**Version 0.3.3.** AppUninstaller is a portable Windows x64 application with six interface languages and saved light and dark themes. Download the executable and its checksum from the [latest Windows release](https://github.com/siarheisinelnikau/app-uninstaller/releases/latest).
 
 ## What works in the code
 
@@ -38,7 +38,7 @@ Set-Location E:\work\github\app-uninstaller
 
 The source checkout requires the sibling `../rust-auto-updator/crates/rust-auto-updator` workspace (the reusable update core). Obtain both sources together; the updater is not yet published as a registry package, and standalone CI must provision this sibling before building.
 
-Omit `-Offline` only when dependency downloads are available and desired. Cargo uses two jobs and this repository's `target` folder. Packaging writes `dist/AppUninstaller-v0.3.2.exe`, `SHA256SUMS.txt` and license notices. It never executes the application or publishes anything. Run the EXE manually only when interactive testing is authorized.
+Omit `-Offline` only when dependency downloads are available and desired. Cargo uses two jobs and this repository's `target` folder. Packaging writes `dist/AppUninstaller-v0.3.3.exe`, `SHA256SUMS.txt` and license notices. It never executes the application or publishes anything. Run the EXE manually only when interactive testing is authorized.
 
 The executable contains third-party license/font notices under Settings; `THIRD_PARTY_NOTICES.txt` also accompanies packaged artifacts. Refresh it after dependency changes with `python scripts/notices.py` using the local Cargo cache.
 

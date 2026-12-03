@@ -27,6 +27,7 @@ use winit::{
 enum Event {
     Repaint { when: Instant, pass: u64 },
     Access(egui_winit::accesskit_winit::Event),
+    WorkerActivity,
     DiagnosticExit,
     DiagnosticVisibility(bool),
 }
@@ -150,12 +151,19 @@ impl Host {
                 desktop.use_live_preview_clock();
                 desktop
             }
-            None => Desktop::new(
-                &self.ctx,
-                self.instance
-                    .clone()
-                    .expect("Live desktop holds the instance lock"),
-            ),
+            None => {
+                let proxy = self.proxy.clone();
+                Desktop::new(
+                    &self.ctx,
+                    self.instance
+                        .clone()
+                        .expect("Live desktop holds the instance lock"),
+                    move || {
+                        // Background results can arrive before egui has run its first frame.
+                        let _ = proxy.send_event(Event::WorkerActivity);
+                    },
+                )
+            }
         };
         self.canvas = Some(Canvas {
             surface,
@@ -361,6 +369,7 @@ impl ApplicationHandler<Event> for Host {
                     }
                 }
             }
+            Event::WorkerActivity => {}
             Event::DiagnosticExit => event_loop.exit(),
             Event::DiagnosticVisibility(visible) => {
                 if let Some(canvas) = &mut self.canvas {

@@ -75,7 +75,7 @@ Keep the JSON journal with its quarantine folder. If the journal is lost, the fo
 
 See [verification record](docs/VERIFICATION.md), [architecture](docs/ARCHITECTURE.md), [manual validation](docs/MANUAL_TESTS.md) and [release notes](docs/RELEASE_NOTES.md).
 
-The launch scene, Applications and Settings below were captured from the 0.3.3 executable and its production CPU rasterizer. The removal and recovery screenshots are historical 0.1.2 captures. All use isolated fixtures.
+The slate-blue launch scene, Applications and Settings below were captured from the 0.3.3 executable and its production CPU rasterizer. All use isolated fixtures.
 
 ![Application card lifting away from the archive in the Dark theme](docs/screenshots/startup-reveal-dark-0.3.3.webp)
 
@@ -84,6 +84,9 @@ The launch scene, Applications and Settings below were captured from the 0.3.3 e
 ![Settings in the Dark theme with the Light and Dark choices](docs/screenshots/settings-dark-0.3.3.webp)
 
 [Light theme launch scene](docs/screenshots/startup-reveal-light-0.3.3.webp) · [Light theme Applications](docs/screenshots/applications-light-0.3.3.webp) · [Light theme Settings](docs/screenshots/settings-light-0.3.3.webp)
+
+<details>
+<summary>Historical removal and recovery captures from 0.1.2</summary>
 
 ![Active uninstaller with automatically observed removal status](docs/screenshots/applications-removing.png)
 
@@ -112,6 +115,8 @@ Canceled request: nothing was launched, the app remains in the list, and another
 ![Explainable leftover review with explicit quarantine selection](docs/screenshots/leftovers.png)
 
 Leftover review: ownership evidence and an unchecked selection before reversible quarantine. This is sample leftover data rendered by the real screen; no real application was uninstalled.
+
+</details>
 
 To reproduce static captures without desktop automation:
 

@@ -9,27 +9,42 @@ pub struct Palette {
     pub accent: Color32,
     pub accent_text: Color32,
     pub selection: Color32,
+    pub border: Color32,
+    control_border: Color32,
+    hover: Color32,
+    warning: Color32,
+    error: Color32,
 }
 pub fn palette(theme: crate::settings::Theme) -> Palette {
     if theme == crate::settings::Theme::Dark {
         Palette {
-            background: Color32::from_rgb(22, 30, 32),
-            surface: Color32::from_rgb(30, 40, 42),
-            text: Color32::from_rgb(232, 240, 238),
-            muted: Color32::from_rgb(173, 192, 188),
-            accent: Color32::from_rgb(25, 126, 116),
-            accent_text: Color32::from_rgb(107, 220, 201),
-            selection: Color32::from_rgb(40, 75, 69),
+            background: Color32::from_rgb(18, 23, 33),
+            surface: Color32::from_rgb(26, 34, 47),
+            text: Color32::from_rgb(235, 240, 250),
+            muted: Color32::from_rgb(171, 183, 203),
+            accent: Color32::from_rgb(54, 92, 159),
+            accent_text: Color32::from_rgb(168, 198, 255),
+            selection: Color32::from_rgb(37, 59, 91),
+            border: Color32::from_rgb(55, 71, 93),
+            control_border: Color32::from_rgb(104, 120, 146),
+            hover: Color32::from_rgb(45, 60, 84),
+            warning: Color32::from_rgb(243, 193, 115),
+            error: Color32::from_rgb(255, 143, 159),
         }
     } else {
         Palette {
-            background: Color32::from_rgb(242, 246, 245),
+            background: Color32::from_rgb(242, 245, 250),
             surface: Color32::WHITE,
-            text: Color32::from_rgb(30, 47, 49),
-            muted: Color32::from_rgb(83, 103, 106),
-            accent: Color32::from_rgb(13, 103, 98),
-            accent_text: Color32::from_rgb(13, 103, 98),
-            selection: Color32::from_rgb(219, 237, 232),
+            text: Color32::from_rgb(28, 41, 64),
+            muted: Color32::from_rgb(83, 99, 122),
+            accent: Color32::from_rgb(45, 81, 148),
+            accent_text: Color32::from_rgb(38, 75, 139),
+            selection: Color32::from_rgb(223, 233, 252),
+            border: Color32::from_rgb(201, 213, 230),
+            control_border: Color32::from_rgb(126, 143, 169),
+            hover: Color32::from_rgb(233, 239, 249),
+            warning: Color32::from_rgb(134, 80, 13),
+            error: Color32::from_rgb(158, 51, 71),
         }
     }
 }
@@ -48,17 +63,43 @@ pub fn apply_theme(ctx: &Context, theme: crate::settings::Theme) {
         egui::Visuals::light()
     };
     visuals.widgets.noninteractive.fg_stroke.color = colors.text;
-    visuals.widgets.inactive.fg_stroke.color = colors.text;
-    visuals.widgets.inactive.weak_bg_fill = colors.selection;
+    visuals.widgets.noninteractive.bg_stroke.color = colors.border;
+    for (widget, fill, border) in [
+        (
+            &mut visuals.widgets.inactive,
+            colors.surface,
+            colors.control_border,
+        ),
+        (
+            &mut visuals.widgets.hovered,
+            colors.hover,
+            colors.control_border,
+        ),
+        (
+            &mut visuals.widgets.active,
+            colors.selection,
+            colors.accent_text,
+        ),
+        (
+            &mut visuals.widgets.open,
+            colors.selection,
+            colors.control_border,
+        ),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = egui::Stroke::new(1., border);
+        widget.fg_stroke.color = colors.text;
+        widget.corner_radius = egui::CornerRadius::same(4);
+    }
     visuals.selection.bg_fill = colors.accent;
     visuals.selection.stroke.color = Color32::WHITE;
-    visuals.hyperlink_color = if theme == crate::settings::Theme::Dark {
-        Color32::from_rgb(107, 220, 201)
-    } else {
-        colors.accent
-    };
+    visuals.hyperlink_color = colors.accent_text;
+    visuals.warn_fg_color = colors.warning;
+    visuals.error_fg_color = colors.error;
     visuals.panel_fill = colors.background;
     visuals.window_fill = colors.surface;
+    visuals.window_stroke.color = colors.border;
     visuals.extreme_bg_color = colors.background;
     ctx.set_visuals(visuals);
     ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(

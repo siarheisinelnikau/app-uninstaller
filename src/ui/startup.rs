@@ -11,6 +11,7 @@ use egui::{
 use std::{io::Cursor, time::Duration};
 
 const DURATION: f64 = 1.94;
+const HANDOFF_START: f32 = 0.74;
 const FRAME_INTERVAL: Duration = Duration::from_millis(32);
 const UV: Rect = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
 
@@ -36,7 +37,7 @@ pub(super) struct Frame(f32);
 
 impl Frame {
     pub(super) fn reveals_desktop(self) -> bool {
-        self.0 >= 0.74
+        self.0 >= HANDOFF_START
     }
 }
 
@@ -102,7 +103,7 @@ impl Splash {
         mark: TextureId,
         loading_inventory: bool,
         frame: Frame,
-        first_row: Option<Rect>,
+        first_row_center: Option<egui::Pos2>,
     ) {
         if !self.attempted_artwork {
             self.attempted_artwork = true;
@@ -116,7 +117,7 @@ impl Splash {
             self.artwork.as_ref(),
             loading_inventory,
             frame.0,
-            first_row,
+            first_row_center,
         ) {
             self.dismiss();
             ctx.request_discard("Skip the launch scene");
@@ -180,22 +181,23 @@ fn scene(
     art: Option<&Artwork>,
     loading_inventory: bool,
     progress: f32,
-    first_row: Option<Rect>,
+    first_row_center: Option<egui::Pos2>,
 ) -> bool {
     let screen = ctx.content_rect();
     let size = screen.size();
     let at = |x, y| screen.min + vec2(size.x * x, size.y * y);
     let unit = size.x.min(size.y * 1.52);
     let lift = ease(progress, 0.04, 0.48);
-    let arc = ease(progress, 0.38, 0.77);
+    let arc = ease(progress, 0.38, HANDOFF_START);
     let retreat = ease(progress, 0.23, 0.87);
-    let wipe = ease(progress, 0.74, 0.99);
-    let merge = ease(progress, 0.74, 1.);
+    let drawer_scale = ease(progress, 0.23, HANDOFF_START);
+    let wipe = ease(progress, HANDOFF_START, 0.99);
+    let merge = ease(progress, HANDOFF_START, 1.);
     let title_opacity = 1. - ease(progress, 0.72, 0.90);
     let colors = design::palette(settings.theme);
     let studio_light = match settings.theme {
-        Theme::Dark => Color32::from_rgb(36, 54, 64),
-        Theme::Light => Color32::from_rgb(222, 230, 234),
+        Theme::Dark => Color32::from_rgb(36, 49, 71),
+        Theme::Light => Color32::from_rgb(224, 231, 245),
     };
     let curtain = Rect::from_min_max(screen.min, at(1. - wipe, 1.));
 
@@ -227,7 +229,7 @@ fn scene(
     }
 
     let drawer_center = at(0.485 + 0.26 * retreat, 0.63 + 0.17 * retreat);
-    let drawer_width = unit * (0.50 - 0.06 * retreat);
+    let drawer_width = unit * (0.50 - 0.06 * drawer_scale);
     let drawer = Rect::from_center_size(drawer_center, vec2(drawer_width, drawer_width * 0.805));
     let stack_width = drawer_width * (0.80 - 0.06 * lift);
     let stack = Rect::from_center_size(
@@ -243,26 +245,15 @@ fn scene(
         drawer.right_bottom(),
     );
 
-    let destination = first_row.unwrap_or_else(|| {
-        Rect::from_center_size(
-            screen.min + vec2(size.x * 0.255, 330.),
-            vec2(size.x * 0.46, 70.),
-        )
-    });
+    let destination = first_row_center.unwrap_or(screen.min + vec2(size.x * 0.255, 330.));
     let center = at(
         0.482 - 0.065 * lift + 0.174 * arc,
         0.64 - 0.335 * lift + 0.036 * arc,
     )
-    .lerp(destination.center(), merge);
+    .lerp(destination, merge);
     let width = unit * (0.355 + 0.12 * lift + 0.025 * arc);
-    let card = Rect::from_center_size(
-        center,
-        vec2(
-            egui::lerp(width..=destination.width(), merge),
-            egui::lerp(width * 0.516..=destination.height(), merge),
-        ),
-    );
-    let angle = (-0.018 - 0.12 * lift + 0.188 * arc) * (1. - merge);
+    let card = Rect::from_center_size(center, vec2(width, width * 0.516));
+    let angle = -0.018 - 0.12 * lift + 0.138 * arc;
     if let Some(art) = art {
         plate.image(art.drawer.id(), drawer, UV, Color32::WHITE);
         plate.image(art.stack.id(), stack, UV, Color32::WHITE);
@@ -361,7 +352,7 @@ fn draw_card(painter: &egui::Painter, card: Rect, id: TextureId, angle: f32, mer
     ]
     .map(|point| card.center() + rotation * (point - card.center()));
     let opacity = 1. - merge;
-    let shadow_offset = Vec2::new(8., 14.) * opacity;
+    let shadow_offset = Vec2::new(8., 14.);
     let shadow = points.map(|point| point + shadow_offset);
     painter.add(egui::Shape::convex_polygon(
         shadow.to_vec(),
@@ -477,5 +468,56 @@ mod tests {
     #[test]
     fn bundled_archive_layers_decode() {
         assert!(Artwork::load(&Context::default()).is_some());
+    }
+
+    #[test]
+    fn archive_layers_keep_their_dimensions_through_the_handoff() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let artwork = Artwork::load(&ctx).unwrap();
+        let texture_ids = [artwork.card.id(), artwork.drawer.id(), artwork.stack.id()];
+        let size_at = |progress, destination| {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1120., 760.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    scene(
+                        ctx,
+                        &settings,
+                        TextureId::default(),
+                        Some(&artwork),
+                        false,
+                        progress,
+                        Some(destination),
+                    );
+                },
+            );
+            texture_ids.map(|id| {
+                let mesh = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Mesh(mesh) if mesh.texture_id == id => Some(mesh),
+                        _ => None,
+                    })
+                    .unwrap();
+                let origin = mesh.vertices[0].pos;
+                [
+                    origin.distance(mesh.vertices[1].pos),
+                    origin.distance(mesh.vertices[3].pos),
+                ]
+            })
+        };
+        let before = size_at(HANDOFF_START, pos2(290., 330.));
+        for progress in [0.85, 0.96] {
+            let after = size_at(progress, pos2(300., 355.));
+            for (start, end) in before.into_iter().zip(after) {
+                for (a, b) in start.into_iter().zip(end) {
+                    assert!((a - b).abs() < 0.002, "Layer changed size from {a} to {b}");
+                }
+            }
+        }
     }
 }

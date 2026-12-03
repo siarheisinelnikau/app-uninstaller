@@ -727,8 +727,8 @@ impl Desktop {
     pub(crate) fn launch_ready(&self) -> bool {
         self.startup != Startup::Preferences
     }
-    fn applications(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
-        let mut first_row = None;
+    fn applications(&mut self, ui: &mut egui::Ui) -> Option<egui::Pos2> {
+        let mut first_row_center = None;
         let palette = crate::design::palette(self.settings.theme);
         let l = self.settings.language;
         ui.heading(l.text("Installed applications"));
@@ -828,11 +828,11 @@ impl Desktop {
                 for (index,y,height,progress) in rows {
                     let app=&self.apps[index];let selected=self.selected.as_ref()==Some(&app.id);
                     let rect=egui::Rect::from_min_size(origin+egui::vec2(0.,y),egui::vec2(width,height));
-                    if y == 0. { first_row = Some(rect); }
+                    if y == 0. { first_row_center = Some(rect.center()); }
                     let mut row_ui=ui.new_child(egui::UiBuilder::new().id_salt(&app.id).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
                     row_ui.set_clip_rect(row_ui.clip_rect().intersect(rect));
                     if let Some(progress)=progress {row_ui.multiply_opacity(progress.fraction);}
-                    let response=egui::Frame::new().fill(if selected {palette.selection} else {Color32::TRANSPARENT}).inner_margin(10.).show(&mut row_ui,|ui| {
+                    let response=egui::Frame::new().fill(if selected {palette.selection} else {Color32::TRANSPARENT}).corner_radius(6).inner_margin(10.).show(&mut row_ui,|ui| {
                         ui.set_width((width-20.).max(1.));
                         ui.horizontal(|ui| {
                             if let Some(icon)=self.icons.get(&app.id) {ui.image((icon.id(),egui::vec2(30.,30.)));}
@@ -855,7 +855,7 @@ impl Desktop {
                 }
             });
             egui::ScrollArea::vertical().auto_shrink([false,false]).id_salt("app-details").show(&mut columns[1],|ui| {
-                egui::Frame::new().fill(palette.surface).inner_margin(20.).show(ui,|ui| {
+                egui::Frame::new().fill(palette.surface).stroke(egui::Stroke::new(1., palette.border)).corner_radius(10).inner_margin(20.).show(ui,|ui| {
                     ui.set_width((ui.available_width()).max(1.));
                     let app=self.apps.iter().find(|a|self.selected.as_ref()==Some(&a.id)).cloned();
                     if let Some(app)=app {
@@ -916,7 +916,7 @@ impl Desktop {
                 });
             });
         });
-        first_row
+        first_row_center
     }
 
     fn leftovers(&mut self, ui: &mut egui::Ui) {
@@ -1275,7 +1275,7 @@ impl Desktop {
                         RichText::new("AppUninstaller")
                             .size(24.)
                             .strong()
-                            .color(palette.accent_text),
+                            .color(palette.text),
                     );
                 });
 
@@ -1328,7 +1328,7 @@ impl Desktop {
                 }
             });
         });
-        let mut first_row = None;
+        let mut first_row_center = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1337,7 +1337,7 @@ impl Desktop {
             )
             .show(ctx, |ui| {
                 if self.page == Page::Applications {
-                    first_row = self.applications(ui);
+                    first_row_center = self.applications(ui);
                 } else {
                     egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                         Page::Leftovers => self.leftovers(ui),
@@ -1356,7 +1356,7 @@ impl Desktop {
                 mark,
                 loading_inventory,
                 frame,
-                first_row,
+                first_row_center,
             );
         }
     }

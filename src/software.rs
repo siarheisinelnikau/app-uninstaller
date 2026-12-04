@@ -57,6 +57,8 @@ struct Canvas {
     activation_restore_started: Option<Instant>,
     placement: Option<Placement>,
     normal_frame_presented: bool,
+    /// The window is shown cloaked until its first frame reaches it.
+    cloaked: bool,
 }
 impl Canvas {
     fn remember_placement(&mut self) {
@@ -228,6 +230,7 @@ impl Host {
             activation_restore_started: None,
             placement,
             normal_frame_presented: false,
+            cloaked: false,
         });
         Ok(())
     }
@@ -340,6 +343,10 @@ impl Host {
                 .present()
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             canvas.needs_exposure = false;
+            if canvas.cloaked {
+                canvas.cloaked = false;
+                reveal(&canvas.window);
+            }
             self.counters.presents.fetch_add(1, Ordering::Relaxed);
             let presenting_splash = canvas.desktop.splash_drawn();
             let presented_at = Instant::now();
@@ -531,6 +538,9 @@ impl ApplicationHandler<Event> for Host {
             if canvas.desktop.launch_ready() {
                 canvas.initial_show_pending = false;
                 canvas.occluded = false;
+                // Windows would otherwise show the new window's unpainted client area until the
+                // first frame arrives.
+                canvas.cloaked = set_cloak(&canvas.window, true);
                 canvas.window.set_visible(true);
                 self.repaint.invalidate();
                 if let Some(directory) = self.cleanup.take() {
@@ -748,6 +758,32 @@ fn run_internal(
     }
     Ok(())
 }
+fn set_cloak(window: &Window, cloaked: bool) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+
+    let Some(hwnd) = crate::instance::window_handle(window) else {
+        return false;
+    };
+    let value = i32::from(cloaked);
+    // SAFETY: The window lives on this thread through the call, and the attribute reads a
+    // Win32 BOOL from `value` only during it.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK as u32,
+            (&raw const value).cast(),
+            size_of_val(&value) as u32,
+        ) >= 0
+    }
+}
+
+/// Uncloaks the window once the compositor has its first frame.
+fn reveal(window: &Window) {
+    // SAFETY: DwmFlush has no arguments or preconditions.
+    unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
+    set_cloak(window, false);
+}
+
 fn monitor_interval(window: &Window) -> Duration {
     let hz = window
         .current_monitor()

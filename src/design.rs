@@ -88,7 +88,7 @@ pub fn apply_theme(ctx: &Context, theme: crate::settings::Theme) {
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
-        widget.bg_stroke = egui::Stroke::new(1., border);
+        widget.bg_stroke = egui::Stroke::new(1_f32, border);
         widget.fg_stroke.color = colors.text;
         widget.corner_radius = egui::CornerRadius::same(4);
     }
@@ -112,27 +112,46 @@ pub fn apply_theme(ctx: &Context, theme: crate::settings::Theme) {
 }
 
 pub fn configure(ctx: &Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut bold = fonts.families[&egui::FontFamily::Proportional].clone();
     #[cfg(windows)]
     if let Ok(windows) = crate::command::windows_directory() {
-        let path = std::path::PathBuf::from(windows)
-            .join("Fonts")
-            .join("segoeui.ttf");
-        if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() < 2 * 1024 * 1024)
-            && let Ok(bytes) = std::fs::read(path)
-        {
-            let mut fonts = egui::FontDefinitions::default();
+        let directory = std::path::PathBuf::from(windows).join("Fonts");
+        let read = |file: &str| {
+            let path = directory.join(file);
+            std::fs::metadata(&path)
+                .is_ok_and(|metadata| metadata.len() < 2 * 1024 * 1024)
+                .then(|| std::fs::read(path).ok())
+                .flatten()
+        };
+        if let Some(bytes) = read("segoeui.ttf") {
             fonts.font_data.insert(
                 "Windows UI".into(),
                 egui::FontData::from_owned(bytes).into(),
             );
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "Windows UI".into());
-            ctx.set_fonts(fonts);
+            for family in [
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default(),
+                &mut bold,
+            ] {
+                family.insert(0, "Windows UI".into());
+            }
+            // The launch scene's title is set in the bold face when Windows has it.
+            if let Some(bytes) = read("segoeuib.ttf") {
+                fonts.font_data.insert(
+                    "Windows UI Bold".into(),
+                    egui::FontData::from_owned(bytes).into(),
+                );
+                bold.insert(0, "Windows UI Bold".into());
+            }
         }
     }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(crate::ui::TITLE_FAMILY.into()), bold);
+    ctx.set_fonts(fonts);
     apply_theme(ctx, crate::settings::Theme::default());
     ctx.all_styles_mut(|style| {
         style.wrap_mode = Some(egui::TextWrapMode::Wrap);

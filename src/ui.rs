@@ -1,6 +1,8 @@
 mod inventory_view;
 mod startup;
 
+pub(crate) use startup::TITLE_FAMILY;
+
 use crate::{
     REPOSITORY, VERSION,
     command::UninstallPlan,
@@ -86,20 +88,19 @@ impl Desktop {
     /// Isolated real UI with deterministic data and no worker or external effects.
     pub fn preview(ctx: &egui::Context, screen: &str) -> anyhow::Result<Self> {
         let mut app = Self::create(ctx, None);
+        // Launch scenes are held over the populated Applications view that the iris reveals.
         let splash_frame = match screen {
-            "startup" => Some(0.),
-            "startup-reveal" => Some(0.62),
-            "startup-handoff" => Some(0.9),
+            "startup" => Some(420.),
+            "startup-reveal" => Some(800.),
+            "startup-handoff" => Some(1520.),
             _ => None,
         };
-        if let Some(progress) = splash_frame {
-            app.startup = Startup::Inventory;
-            app.splash.freeze(progress);
-            return Ok(app);
-        }
         app.startup = Startup::Ready;
         app.page = match screen {
-            "applications"
+            "startup"
+            | "startup-reveal"
+            | "startup-handoff"
+            | "applications"
             | "applications-load"
             | "applications-unavailable"
             | "applications-administrator"
@@ -254,6 +255,9 @@ impl Desktop {
                 files: snapshot.files.clone(),
                 snapshot,
             });
+        }
+        if let Some(millis) = splash_frame {
+            app.splash.freeze(millis);
         }
         Ok(app)
     }
@@ -727,8 +731,7 @@ impl Desktop {
     pub(crate) fn launch_ready(&self) -> bool {
         self.startup != Startup::Preferences
     }
-    fn applications(&mut self, ui: &mut egui::Ui) -> Option<egui::Pos2> {
-        let mut first_row_center = None;
+    fn applications(&mut self, ui: &mut egui::Ui) {
         let palette = crate::design::palette(self.settings.theme);
         let l = self.settings.language;
         ui.heading(l.text("Installed applications"));
@@ -828,7 +831,6 @@ impl Desktop {
                 for (index,y,height,progress) in rows {
                     let app=&self.apps[index];let selected=self.selected.as_ref()==Some(&app.id);
                     let rect=egui::Rect::from_min_size(origin+egui::vec2(0.,y),egui::vec2(width,height));
-                    if y == 0. { first_row_center = Some(rect.center()); }
                     let mut row_ui=ui.new_child(egui::UiBuilder::new().id_salt(&app.id).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
                     row_ui.set_clip_rect(row_ui.clip_rect().intersect(rect));
                     if let Some(progress)=progress {row_ui.multiply_opacity(progress.fraction);}
@@ -855,7 +857,7 @@ impl Desktop {
                 }
             });
             egui::ScrollArea::vertical().auto_shrink([false,false]).id_salt("app-details").show(&mut columns[1],|ui| {
-                egui::Frame::new().fill(palette.surface).stroke(egui::Stroke::new(1., palette.border)).corner_radius(10).inner_margin(20.).show(ui,|ui| {
+                egui::Frame::new().fill(palette.surface).stroke(egui::Stroke::new(1_f32, palette.border)).corner_radius(10).inner_margin(20.).show(ui,|ui| {
                     ui.set_width((ui.available_width()).max(1.));
                     let app=self.apps.iter().find(|a|self.selected.as_ref()==Some(&a.id)).cloned();
                     if let Some(app)=app {
@@ -916,7 +918,6 @@ impl Desktop {
                 });
             });
         });
-        first_row_center
     }
 
     fn leftovers(&mut self, ui: &mut egui::Ui) {
@@ -1253,12 +1254,8 @@ impl Desktop {
         } else {
             None
         };
-        let loading_inventory = self.startup == Startup::Inventory;
-        if let Some(frame) = splash.filter(|frame| !frame.reveals_desktop()) {
-            self.splash
-                .paint(ctx, &self.settings, mark, loading_inventory, frame, None);
-            return;
-        }
+        // Applications is laid out under the opaque splash from its first frame, so its text and
+        // raster are ready when the iris opens instead of costing the first frames of the iris.
         self.update_removed_rows(ctx);
         let palette = crate::design::palette(self.settings.theme);
         let l = self.settings.language;
@@ -1328,7 +1325,6 @@ impl Desktop {
                 }
             });
         });
-        let mut first_row_center = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1337,7 +1333,7 @@ impl Desktop {
             )
             .show(ctx, |ui| {
                 if self.page == Page::Applications {
-                    first_row_center = self.applications(ui);
+                    self.applications(ui);
                 } else {
                     egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                         Page::Leftovers => self.leftovers(ui),
@@ -1350,14 +1346,7 @@ impl Desktop {
         self.ensure_theme(ctx);
         self.confirmations(ctx);
         if let Some(frame) = splash {
-            self.splash.paint(
-                ctx,
-                &self.settings,
-                mark,
-                loading_inventory,
-                frame,
-                first_row_center,
-            );
+            self.splash.paint(ctx, &self.settings, frame);
         }
     }
 }
@@ -1425,15 +1414,13 @@ mod tests {
             };
             let text = frame_text(&mut app, 0.);
             app.splash.presented(&ctx, std::time::Duration::ZERO);
-            // Both views can say that inventory is loading. Only Applications has its heading.
-            assert_eq!(
-                text.iter().any(|s| s == inventory_title),
-                !show_splash_on_launch
-            );
+            // Applications and its loading status are laid out at once; the splash covers them.
+            assert!(text.iter().any(|s| s == inventory_title));
             assert!(
                 text.iter()
                     .any(|s| s == "Загрузка установленных приложений…")
             );
+            assert_eq!(app.splash.drawn, show_splash_on_launch);
             assert!(ctx.style().visuals.dark_mode);
 
             events
@@ -1448,12 +1435,17 @@ mod tests {
                     warnings: vec![],
                 })
                 .unwrap();
-            let fast_launch = frame_text(&mut app, 0.25);
-            let skip = Language::Russian.text("Skip animation");
-            assert_eq!(fast_launch.iter().any(|s| s == skip), show_splash_on_launch);
+            let fast_launch = frame_text(&mut app, 0.6);
+            let tagline = "Бережное удаление приложений";
+            assert_eq!(
+                fast_launch.iter().any(|s| s == tagline),
+                show_splash_on_launch
+            );
+            assert_eq!(app.splash.drawn, show_splash_on_launch);
             let completed = frame_text(&mut app, 2.);
             assert!(completed.iter().any(|s| s == inventory_title));
-            assert!(!completed.iter().any(|s| s == skip));
+            assert!(!completed.iter().any(|s| s == tagline));
+            assert!(!app.splash.drawn);
             assert!(!app.busy);
         }
     }
@@ -1474,6 +1466,7 @@ mod tests {
         };
         let _ = ctx.run(input.clone(), |ctx| app.update(ctx));
         assert!(app.splash.drawn);
+        app.splash.presented(&ctx, std::time::Duration::ZERO);
         input.time = Some(0.2);
         input.events.push(egui::Event::Key {
             key: egui::Key::Escape,
@@ -1482,6 +1475,16 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         });
+        // Escape runs the ending at once: the iris opens on Applications while it loads.
+        let ending = ctx.run(input.clone(), |ctx| app.update(ctx));
+        assert!(app.splash.drawn);
+        let inventory_title = Language::English.text("Installed applications");
+        assert!(ending.shapes.iter().any(|entry| matches!(
+            &entry.shape,
+            egui::Shape::Text(shape) if shape.galley.text() == inventory_title
+        )));
+        input.events.clear();
+        input.time = Some(0.6);
         let _ = ctx.run(input, |ctx| app.update(ctx));
         assert!(!app.splash.drawn);
         assert!(app.busy);

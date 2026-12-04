@@ -6,7 +6,7 @@ A Windows desktop application for reviewing installed programs, running their re
 
 ## What works in the code
 
-- The optional opening animation pulls a large application card out of a layered archive and reveals the live Applications list while Windows registrations load in the background. Press **Esc** or select **Skip animation** to go straight to Applications. Launching AppUninstaller again in the same Windows data profile brings back the existing window, including when it is minimized.
+- The optional opening animation shows a grid of steel app tiles: the centre app lifts out of its slot and dissolves, its neighbours close the gap, and an iris opens from the empty slot onto the live Applications list while Windows registrations load in the background. Click the scene or press **Esc** to run its ending at once. Launching AppUninstaller again in the same Windows data profile brings back the existing window, including when it is minimized.
 - Read-only inventory of current-user/all-users registrations in 32-bit and 64-bit registry views. Shows publisher, version, estimated size and registered icon when supplied. Mirrored registrations are merged; search and sorting are available.
 - A two-step uninstall workflow: inspect the executable and arguments, explicitly accept, then run the publisher's registered action. Commands never pass through `cmd`, PowerShell or interpolated shell text. MSI registrations use their validated product code with interactive `/x` and `/norestart`.
 - If Windows reports that administrator permission is required (error 740), offer **Run as administrator…** for that reviewed uninstaller. Clicking it revalidates the registration and requests Windows UAC approval. AppUninstaller keeps its own permissions. Canceling UAC launches nothing and allows another explicit retry.
@@ -75,15 +75,15 @@ Keep the JSON journal with its quarantine folder. If the journal is lost, the fo
 
 See [verification record](docs/VERIFICATION.md), [architecture](docs/ARCHITECTURE.md), [manual validation](docs/MANUAL_TESTS.md) and [release notes](docs/RELEASE_NOTES.md).
 
-The slate-blue launch scene, Applications and Settings below were captured from the 0.3.3 executable and its production CPU rasterizer. All use isolated fixtures.
+The slate-blue launch scene below was captured from the current source through its production CPU rasterizer; Applications and Settings come from the 0.3.3 executable. All use isolated fixtures.
 
-![Application card lifting away from the archive in the Dark theme](docs/screenshots/startup-reveal-dark-0.3.3.webp)
+![A steel app tile dissolving out of its grid in the Dark theme](docs/screenshots/startup-reveal-dark.webp)
 
 ![Installed applications in the Dark theme](docs/screenshots/applications-dark-0.3.3.webp)
 
 ![Settings in the Dark theme with the Light and Dark choices](docs/screenshots/settings-dark-0.3.3.webp)
 
-[Light theme launch scene](docs/screenshots/startup-reveal-light-0.3.3.webp) · [Light theme Applications](docs/screenshots/applications-light-0.3.3.webp) · [Light theme Settings](docs/screenshots/settings-light-0.3.3.webp)
+[Light theme launch scene](docs/screenshots/startup-reveal-light.webp) · [Light theme Applications](docs/screenshots/applications-light-0.3.3.webp) · [Light theme Settings](docs/screenshots/settings-light-0.3.3.webp)
 
 <details>
 <summary>Historical removal and recovery captures from 0.1.2</summary>
